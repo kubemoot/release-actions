@@ -13,7 +13,7 @@ The release pipeline pieces that every Kubemoot repository shares, kept in one p
 | `tests/test-release-lib.sh` | Tests for `release-lib.sh` |
 | `tests/test-build-image-*.sh` | Tests for the build-image scripts |
 | `.github/workflows/all-checks.yaml` | Reusable workflow: the one required check for a pull request; waits for every other check on the commit and passes only when all passed or were skipped; it polls until every check and status has settled, then fails on any that is not success, skipped or neutral, and on two workflows producing the same check name (it reads the Actions runs list, which needs a public repository: a private repository would need `actions: read` granted by the caller). Callers must grant `statuses: read` next to `checks: read` in their `pull-request.yaml` permissions |
-| `.github/workflows/dependabot-auto-merge.yaml` | Reusable workflow: turns on GitHub auto-merge for a Dependabot pull request whose every update is semver-patch in gomod, npm, gradle or pip; never for minor, major, github-actions or docker updates. Auto-merge waits for the repository's required checks. The caller grants `contents: write` and `pull-requests: write` on the calling job only |
+| `.github/workflows/dependabot-auto-merge.yaml` | Reusable workflow: turns on GitHub auto-merge for a Dependabot pull request whose every update is semver-patch in gomod, npm, gradle or pip; never for minor, major, github-actions or docker updates. Auto-merge waits for the repository's required checks. The caller grants `contents: write` and `pull-requests: write` on the calling job only (without both the reusable job fails at startup) |
 
 ## Use
 

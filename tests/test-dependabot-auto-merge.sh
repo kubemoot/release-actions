@@ -19,6 +19,9 @@ expect() {
   got="$(sed -n 's/^merge=//p' "${work}/out")"
   if [ "${got}" = "$2" ]; then echo "ok   $1"; else echo "FAIL $1: want merge=$2 got '${got}'"; failures=$((failures + 1)); fi
 }
+full='{"dependencyName":"x","dependencyType":"direct:production","updateType":"version-update:semver-patch","directory":"/","packageEcosystem":"npm_and_yarn","prevVersion":"1.0.0","newVersion":"1.0.1","dependencyGroup":"npm"}'
+expect "a full metadata entry merges" true "[${full}]"
+expect "an empty update type in a group does not merge" false "[${full},{\"dependencyName\":\"y\",\"updateType\":\"\",\"packageEcosystem\":\"npm_and_yarn\"}]"
 dep() { echo "{\"dependencyName\":\"x\",\"updateType\":\"version-update:semver-$1\",\"packageEcosystem\":\"$2\"}"; }
 
 for eco in go_modules npm_and_yarn gradle pip; do
@@ -39,15 +42,21 @@ expect "empty value does not merge" false ''
 expect "unparsable value does not merge" false 'not json'
 expect "an object instead of a list does not merge" false "$(dep patch gradle)"
 
-# The merge step runs only on a true decision, and only Dependabot branches of this repository.
-test "$(yq -r '.jobs.auto-merge.steps[-1].if' "${wf}")" = "steps.decide.outputs.merge == 'true'" \
-  || { echo "FAIL the merge step is not gated on the decision"; failures=$((failures + 1)); }
-yq -r '.jobs.auto-merge.if' "${wf}" | grep -qF "github.actor == 'dependabot[bot]'" \
-  || { echo "FAIL the job does not require the Dependabot actor"; failures=$((failures + 1)); }
-yq -r '.jobs.auto-merge.if' "${wf}" | grep -qF "head.repo.full_name == github.repository" \
-  || { echo "FAIL the job does not require a same-repository branch"; failures=$((failures + 1)); }
-grep -q 'actions/checkout' "${wf}" \
-  && { echo "FAIL the workflow checks out code"; failures=$((failures + 1)); }
+# Structural guards for the properties the Scorecard checks and the safety rules rely on.
+fail() { echo "FAIL $1"; failures=$((failures + 1)); }
+step_if="$(yq -r '.jobs.auto-merge.steps[] | select(.name == "Enable auto-merge") | .if' "${wf}")"
+step_run="$(yq -r '.jobs.auto-merge.steps[] | select(.name == "Enable auto-merge") | .run' "${wf}")"
+[ "${step_if}" = "steps.decide.outputs.merge == 'true'" ] || fail "the merge step is not gated on the decision"
+grep -qF 'gh pr merge --auto --rebase' <<<"${step_run}" || fail "the merge step does not enable auto-merge with rebase"
+job_if="$(yq -r '.jobs.auto-merge.if' "${wf}")"
+grep -qF "github.event.pull_request.user.login == 'dependabot[bot]'" <<<"${job_if}" || fail "the job does not require a Dependabot pull request"
+grep -qF "head.repo.full_name == github.repository" <<<"${job_if}" || fail "the job does not require a same-repository branch"
+grep -q 'actions/checkout' "${wf}" && fail "the workflow checks out code"
+[ "$(yq -r '.permissions | length' "${wf}")" = 0 ] || fail "top-level permissions are not empty"
+[ "$(yq -o=json -I=0 '.jobs.auto-merge.permissions' "${wf}")" = '{"contents":"write","pull-requests":"write"}' ] || fail "job permissions are not exactly contents and pull-requests write"
+unpinned="$(yq -r '.. | select(has("uses")) | .uses' "${wf}" 2>/dev/null | grep -Ev '@[0-9a-f]{40}$' || true)"
+[ -z "${unpinned}" ] || fail "an action is not pinned to a commit sha: ${unpinned}"
+[ "$(yq -r '.jobs.auto-merge.steps[] | select(has("uses")) | .uses' "${wf}" | grep -c '^\./')" = 0 ] || fail "a step runs a local action from the checkout"
 
 [ "${failures}" -eq 0 ] && echo "all passed"
 exit "${failures}"
