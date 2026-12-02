@@ -1,0 +1,73 @@
+# Turns on GitHub auto-merge for a Dependabot pull request that is a patch update in an
+# ecosystem whose pull request checks build and test the changed code. Auto-merge merges only
+# after the repository's required checks pass; this workflow never bypasses them.
+#
+# Merged on their own: every updated dependency is semver-patch and the ecosystem is gomod,
+# npm, gradle or pip. Never merged on their own, left for a maintainer: minor and major
+# updates, github-actions and docker updates (they change how builds and images are made,
+# which pull request checks do not exercise), and anything the metadata cannot classify.
+#
+# Call it from each repository:
+#
+#   name: Dependabot Auto-merge
+#   on:
+#     pull_request:
+#   permissions:
+#     contents: read
+#   jobs:
+#     auto-merge:
+#       permissions:
+#         contents: write
+#         pull-requests: write
+#       uses: kubemoot/release-actions/.github/workflows/dependabot-auto-merge.yaml@<sha> # vX.Y.Z
+#
+# No step checks out or runs the pull request's code. The repository setting "Allow
+# auto-merge" must be on.
+name: Dependabot Auto-merge
+
+on:
+  workflow_call:
+
+permissions: {}
+
+jobs:
+  auto-merge:
+    # Only Dependabot, and only a branch of this repository (never a fork).
+    if: github.actor == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # auto-merge merges the pull request
+      pull-requests: write # turn auto-merge on
+    steps:
+      - name: Read the update type
+        id: metadata
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Decide
+        id: decide
+        env:
+          UPDATES: ${{ steps.metadata.outputs.updated-dependencies-json }}
+        run: |
+          set -euo pipefail
+          # Every updated dependency must be a patch update in an allowed ecosystem. An
+          # empty, missing or unparsable list is not allowed.
+          allowed='["go_modules","gomod","npm_and_yarn","npm","gradle","pip"]'
+          merge=false
+          if printf '%s' "${UPDATES:-}" | jq -e --argjson allowed "${allowed}" '
+            type == "array" and length > 0 and all(.[];
+              .updateType == "version-update:semver-patch"
+              and (.packageEcosystem | IN($allowed[])))' >/dev/null 2>&1; then
+            merge=true
+          fi
+          echo "merge=${merge}" >> "${GITHUB_OUTPUT}"
+          echo "Auto-merge: ${merge}"
+
+      - name: Enable auto-merge
+        if: steps.decide.outputs.merge == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --rebase "${PR_URL}"
