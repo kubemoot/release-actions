@@ -32,8 +32,8 @@ permissions: {}
 
 jobs:
   auto-merge:
-    # Only Dependabot, and only a branch of this repository (never a fork).
-    if: github.actor == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    # Only a Dependabot pull request (a maintainer's re-run still merges), and only a branch of this repository (never a fork).
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -54,12 +54,12 @@ jobs:
           set -euo pipefail
           # Every updated dependency must be a patch update in an allowed ecosystem. An
           # empty, missing or unparsable list is not allowed.
-          allowed='["go_modules","gomod","npm_and_yarn","npm","gradle","pip"]'
+          allowed='["go_modules","npm_and_yarn","gradle","pip"]'
           merge=false
           if printf '%s' "${UPDATES:-}" | jq -e --argjson allowed "${allowed}" '
             type == "array" and length > 0 and all(.[];
               .updateType == "version-update:semver-patch"
-              and (.packageEcosystem | IN($allowed[])))' >/dev/null 2>&1; then
+              and (.packageEcosystem | IN($allowed[])))'; then
             merge=true
           fi
           echo "merge=${merge}" >> "${GITHUB_OUTPUT}"
