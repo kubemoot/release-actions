@@ -49,7 +49,8 @@ source "$(dirname "${BASH_SOURCE[0]}")/build-image-lib.sh"
 
 # The command the build pod runs: unpack the context from stdin, write the build-time
 # variables as /platform/env files, write /platform/order.toml when buildpacks are named
-# (each at the one version the builder holds), then hand over to the creator.
+# (each at the newest version the builder holds, fixed by the pinned builder), then hand
+# over to the creator.
 # shellcheck disable=SC2016 # expanded inside the pod, not here
 POD_SCRIPT='set -euo pipefail
 tar -xzf - -C /workspace --no-overwrite-dir
@@ -62,11 +63,12 @@ if [ -n "${BUILD_BUILDPACKS:-}" ]; then
   echo "[[order]]" > /platform/order.toml
   printf "%s\n" "$BUILD_BUILDPACKS" | while IFS= read -r id; do
     [ -n "$id" ] || continue
-    versions=(/cnb/buildpacks/"${id//\//_}"/*)
-    if [ "${#versions[@]}" -ne 1 ] || [ ! -d "${versions[0]}" ]; then
-      echo "the builder has no single version of buildpack ${id}" >&2; exit 1
+    dir="/cnb/buildpacks/${id//\//_}"
+    version="$(ls -1 "$dir" 2>/dev/null | sort -V | tail -n 1)"
+    if [ -z "$version" ] || [ ! -d "$dir/$version" ]; then
+      echo "the builder has no version of buildpack ${id}" >&2; exit 1
     fi
-    printf "  [[order.group]]\n    id = \"%s\"\n    version = \"%s\"\n" "$id" "${versions[0]##*/}" >> /platform/order.toml
+    printf "  [[order.group]]\n    id = \"%s\"\n    version = \"%s\"\n" "$id" "$version" >> /platform/order.toml
   done
 fi
 exec /cnb/lifecycle/creator "$@"'
