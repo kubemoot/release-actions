@@ -133,9 +133,11 @@ rm -f "${root}/creator.args"
 check_fails "a buildpack the builder lacks stops the build" \
   bash -c "tar -C '${work}/ctx' -czf - . | BUILD_BUILDPACKS=c/none bash -c \"\$1\" pod1 img:1" _ "$pod_script"
 check "the creator does not run without the buildpack" absent "$([ -e "${root}/creator.args" ] && echo present || echo absent)"
-mkdir -p "${root}/cnb/buildpacks/a_one/1.2.4"
-check_fails "a buildpack with two versions in the builder stops the build" \
-  bash -c "tar -C '${work}/ctx' -czf - . | BUILD_BUILDPACKS=a/one bash -c \"\$1\" pod1 img:1" _ "$pod_script"
+mkdir -p "${root}/cnb/buildpacks/a_one/1.2.4" "${root}/cnb/buildpacks/a_one/1.2.10"
+tar -C "${work}/ctx" -czf - . | BUILD_BUILDPACKS=a/one bash -c "$pod_script" pod1 img:1
+check "a buildpack with several versions in the builder runs at the newest" \
+  "$(printf '%s\n' '[[order]]' '  [[order.group]]' '    id = "a/one"' '    version = "1.2.10"')" \
+  "$(cat "${root}/platform/order.toml")"
 
 # The tag and cache plan per ref.
 sha=0123456789abcdef0123456789abcdef01234567
