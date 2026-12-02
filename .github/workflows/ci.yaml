@@ -38,6 +38,9 @@ jobs:
       - name: Test the all-checks gate step
         run: bash tests/test-all-checks-gate.sh
 
+      - name: Test the Dependabot auto-merge decision
+        run: bash tests/test-dependabot-auto-merge.sh
+
       - name: Test the build-image scripts
         run: |
           bash tests/test-build-image-buildpacks.sh
