@@ -29,8 +29,11 @@ jobs:
       - name: No workflow uses the retired personal release token
         run: bash check-no-release-token.sh
 
+      - name: Test the staging verdict
+        run: bash .github/scripts/test-staging-verdict.sh
+
       - name: Shellcheck
-        run: shellcheck -x release-lib.sh check-no-release-token.sh build-image/*.sh tests/*.sh
+        run: shellcheck -x release-lib.sh check-no-release-token.sh build-image/*.sh tests/*.sh .github/scripts/*.sh
 
       - name: Test release-lib.sh
         run: bash tests/test-release-lib.sh
