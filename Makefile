@@ -1,0 +1,15 @@
+# The one local command for this repository: what CI's short gate (ci.yaml) runs, so the two
+# cannot drift. CI calls `make verify`; the pre-push hook (.pre-commit-config.yaml) calls it too.
+SHELLCHECK_FILES := release-lib.sh check-no-release-token.sh build-image/*.sh tests/*.sh .github/scripts/*.sh
+
+.PHONY: verify
+verify: ## Lint (shellcheck) and run every test script
+	bash tests/test-check-no-release-token.sh
+	bash check-no-release-token.sh
+	bash .github/scripts/test-staging-verdict.sh
+	shellcheck -x $(SHELLCHECK_FILES)
+	bash tests/test-release-lib.sh
+	bash tests/test-all-checks-gate.sh
+	bash tests/test-dependabot-auto-merge.sh
+	bash tests/test-build-image-buildpacks.sh
+	bash tests/test-build-image-buildah.sh
