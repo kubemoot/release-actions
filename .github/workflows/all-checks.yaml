@@ -15,15 +15,20 @@
 #     all-checks:
 #       uses: kubemoot/release-actions/.github/workflows/all-checks.yaml@<sha> # vX.Y.Z
 #
-# The wait action keeps one check run per name (the latest to start), so two jobs that share
-# a name hide each other: a passing "test" masks a failed "test". The last step therefore
-# waits until every check run and status on the commit has settled (it polls; the deadline is
+# The one step here judges every check run, so two jobs that share a name cannot hide each
+# other (a passing "test" masking a failed "test"). It waits until every check run and status on the commit has settled (it polls; the deadline is
 # only a safety net that fails closed), then fails on any that is not success, skipped or
 # neutral, and
 # fails when two workflows produce check runs with the same name so the collision is fixed at
 # its source. The collision check reads the Actions runs list with no extra permission, which
 # works for public repositories only; a private repository would need actions: read granted by
 # the caller.
+#
+# Check runs of workflow_dispatch runs on the commit are ignored, and so is the gate's own check
+# run (by name): a manual test build of a pull request's commit (a dispatch of a build or release
+# workflow) is not part of the pull request's checks, so it cannot fail the pull request or keep
+# it waiting. A dispatch is told apart by the run's event; it applies to every check run of that
+# run. A pull_request or push run of the same workflow is still judged.
 #
 # The required status checks are then "all-checks / all-checks" and "CodeQL".
 name: All Checks
@@ -42,25 +47,14 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 90
     steps:
-      - uses: poseidon/wait-for-status-checks@e7e24423722c5b8e97a6dd5848827d2a412f812d # v0.7.0
-        with:
-          token: ${{ secrets.GITHUB_TOKEN }}
-          # Workflows started by the same pull request event are queued within seconds;
-          # the delay lets them appear before the first poll.
-          delay: 15s
-          timeout: 5000s
-          # Ignored: its own check run ("<caller job> / all-checks" when called), and the
-          # CodeQL results check, which concludes "neutral" on a change with nothing to
-          # analyze; this action counts neutral as failed, so CodeQL is required on its own
-          # (GitHub's required checks accept neutral and block on failure). The CodeQL
-          # analysis jobs are still waited for here.
-          ignore_pattern: ${{ env.IGNORE_PATTERN }}
-
       - name: Wait for every check to settle, then fail on any unsuccessful or duplicate-named check
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           REPO: ${{ github.repository }}
           SHA: ${{ github.event.pull_request.head.sha || github.sha }}
+          # Workflows started by the same pull request event are queued within seconds; the
+          # delay lets them appear before the first poll, so an empty commit is not read as green.
+          START_DELAY: "15"
           # Seconds between polls, and the safety-net deadline (the job timeout is longer).
           # The normal path ends when every check has settled, never at the deadline.
           POLL_INTERVAL: "30"
@@ -74,7 +68,14 @@ jobs:
             statuses=$(gh api --paginate "repos/${REPO}/commits/${SHA}/status?per_page=100" \
               --jq '.statuses[] | {name: .context, state}' | jq -s '.')
             workflows=$(gh api --paginate "repos/${REPO}/actions/runs?head_sha=${SHA}&per_page=100" \
-              --jq '.workflow_runs[] | {id: (.id | tostring), path}' | jq -s '.')
+              --jq '.workflow_runs[] | {id: (.id | tostring), path, event}' | jq -s '.')
+            # Drop the check runs of manual (workflow_dispatch) runs. Check runs of other apps
+            # have no run id and stay. The gate's own check run is dropped by IGNORE_PATTERN, not
+            # by run id: in a reusable workflow github.run_id is the caller's run, shared with the
+            # caller's other jobs, which must still be judged.
+            runs=$(jq --argjson workflows "${workflows}" '
+              ($workflows | map(select(.event == "workflow_dispatch") | .id)) as $manual
+              | map(select(.run_id as $r | $r == null or (($manual | index($r)) == null)))' <<<"${runs}")
           }
           # Names come from other workflows: drop the characters that start a workflow command
           # or a new log line.
@@ -88,6 +89,7 @@ jobs:
               ($statuses[] | select((.name | test($ignore) | not) and .state == "pending")
                 | "status \(.name | clean) is pending")'
           }
+          sleep "${START_DELAY:-0}"
           deadline=$((SECONDS + DEADLINE))
           while true; do
             fetch

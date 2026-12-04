@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Tests for the last step of all-checks.yaml (fail on any unsuccessful or duplicate-named
+# Tests for the one step of all-checks.yaml (fail on any unsuccessful or duplicate-named
 # check) against a stub gh that serves fixture check runs and statuses.
 # Usage: bash tests/test-all-checks-gate.sh   (exit 0 = all passed)
 set -euo pipefail
@@ -55,7 +55,7 @@ expect() {
   echo "{\"workflow_runs\": ${wf}}" > "${work}/workflows.json"
   echo 1 > "${work}/poll"
   PATH="${work}/bin:${PATH}" FIXTURE_DIR="${work}" REPO=o/r SHA=abc IGNORE_PATTERN="${ignore}" \
-    POLL_INTERVAL=1 DEADLINE=2 bash "${work}/step.sh" >"${work}/out.txt" 2>&1 || got=$?
+    START_DELAY=0 POLL_INTERVAL=1 DEADLINE=2 bash "${work}/step.sh" >"${work}/out.txt" 2>&1 || got=$?
   if [ "${want}" = "${got}" ] && { [ -z "${pattern}" ] || grep -qF -- "${pattern}" "${work}/out.txt"; }; then
     echo "ok   ${name}"
   else
@@ -105,6 +105,28 @@ run_gate "stale fails" 1 "[$(bad lint stale)]" "[]"
 run_gate "startup_failure fails" 1 "[$(bad lint startup_failure)]" "[]"
 run_gate "completed without a conclusion fails" 1 \
   '[{"name":"lint","status":"completed","conclusion":null}]' "[]"
+
+# Check runs of workflow_dispatch runs are ignored; the pull request's own runs of the same
+# workflow, and sibling jobs of the gate's caller run, are still judged.
+dwfs='[{"id":"1","path":".github/workflows/a.yaml","event":"pull_request"},{"id":"2","path":".github/workflows/a.yaml","event":"workflow_dispatch"},{"id":"99","path":".github/workflows/pull-request.yaml","event":"pull_request"}]'
+run_gate "a failed manual (workflow_dispatch) run does not fail the gate" 0 \
+  "[$(from_run build 1),$(from_run build 2 failure)]" "[]" "${dwfs}"
+run_gate "a cancelled manual run does not fail the gate" 0 \
+  "[$(from_run build 1),$(from_run lint 2 cancelled)]" "[]" "${dwfs}"
+run_gate "a failed run of the pull request still fails next to a manual run" 1 \
+  "[$(from_run build 1 failure),$(from_run build 2)]" "[]" "${dwfs}"
+run_gate "a failed pull request run fails even when the same-named manual run passed" 1 \
+  "[$(from_run build 1 failure),$(from_run build 2 success)]" "[]" "${dwfs}"
+run_gate "a failed sibling job in the gate's caller run still fails the gate" 1 \
+  "[$(from_run build 1),$(from_run time-budget 99 failure)]" "[]" "${dwfs}"
+run_gate "a passing sibling job in the caller run passes" 0 \
+  "[$(from_run build 1),$(from_run time-budget 99)]" "[]" "${dwfs}"
+set_poll 1 "[$(from_run build 1),{\"name\":\"slow\",\"status\":\"in_progress\",\"conclusion\":null,\"details_url\":\"https://github.com/o/r/actions/runs/2/job/9\"}]" "[]"
+expect "a manual run still in progress is not waited for" 0 "${dwfs}"
+set_poll 1 "[$(from_run build 1),{\"name\":\"slow\",\"status\":\"in_progress\",\"conclusion\":null,\"details_url\":\"https://github.com/o/r/actions/runs/1/job/9\"}]" "[]"
+expect "a pull request run still in progress is waited for" 1 "${dwfs}" "check run slow is in_progress"
+run_gate "a check run with no run id (another app) is still judged" 1 \
+  "[$(bad lint failure)]" "[]" "${dwfs}"
 
 # Unfinished checks make the step wait, then fail closed at the deadline listing them.
 queued='{"name":"slow","status":"queued","conclusion":null}'
