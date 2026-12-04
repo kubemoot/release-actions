@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Tests for the decision step of dependabot-auto-merge.yaml: only an all-patch update in
-# gomod, npm, gradle or pip may turn auto-merge on. Usage: bash tests/test-dependabot-auto-merge.sh
+# Tests for the decision step of dependabot-auto-merge.yaml: only an all-patch or all-minor
+# (or a mix) update in gomod, npm, gradle or pip may turn auto-merge on. Usage: bash tests/test-dependabot-auto-merge.sh
 set -euo pipefail
 
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -28,9 +28,17 @@ for eco in go_modules npm_and_yarn gradle pip; do
   expect "patch in ${eco} merges" true "[$(dep patch "${eco}")]"
 done
 expect "a group of patches merges" true "[$(dep patch npm_and_yarn),$(dep patch npm_and_yarn)]"
-expect "minor does not merge" false "[$(dep minor go_modules)]"
+for eco in go_modules npm_and_yarn gradle pip; do
+  expect "minor in ${eco} merges" true "[$(dep minor "${eco}")]"
+done
+expect "a group of patches and minors merges" true "[$(dep patch npm_and_yarn),$(dep minor npm_and_yarn)]"
 expect "major does not merge" false "[$(dep major npm_and_yarn)]"
-expect "a group with one minor does not merge" false "[$(dep patch npm_and_yarn),$(dep minor npm_and_yarn)]"
+expect "a group with one major does not merge" false "[$(dep patch npm_and_yarn),$(dep major npm_and_yarn)]"
+expect "a group with a minor and a major does not merge" false "[$(dep minor gradle),$(dep major gradle)]"
+expect "minor in github_actions does not merge" false "[$(dep minor github_actions)]"
+expect "minor in docker does not merge" false "[$(dep minor docker)]"
+expect "a group with one docker minor does not merge" false "[$(dep minor gradle),$(dep minor docker)]"
+expect "an unknown update type does not merge" false "[$(dep prerelease npm_and_yarn)]"
 expect "patch in github_actions does not merge" false "[$(dep patch github_actions)]"
 expect "patch in docker does not merge" false "[$(dep patch docker)]"
 expect "a group with one docker patch does not merge" false "[$(dep patch gradle),$(dep patch docker)]"

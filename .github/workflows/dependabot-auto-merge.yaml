@@ -1,10 +1,10 @@
-# Turns on GitHub auto-merge for a Dependabot pull request that is a patch update in an
+# Turns on GitHub auto-merge for a Dependabot pull request that is a patch or minor update in an
 # ecosystem whose pull request checks build and test the changed code. Auto-merge merges only
 # after the repository's required checks pass; this workflow never bypasses them.
 #
-# Merged on their own: every updated dependency is semver-patch and the ecosystem is gomod,
-# npm, gradle or pip. Never merged on their own, left for a maintainer: minor and major
-# updates, github-actions and docker updates (they change how builds and images are made,
+# Merged on their own: every updated dependency is semver-patch or semver-minor and the
+# ecosystem is gomod, npm, gradle or pip. Never merged on their own, left for a maintainer:
+# major updates, github-actions and docker updates (they change how builds and images are made,
 # which pull request checks do not exercise), and anything the metadata cannot classify.
 #
 # Call it from each repository:
@@ -52,13 +52,13 @@ jobs:
           UPDATES: ${{ steps.metadata.outputs.updated-dependencies-json }}
         run: |
           set -euo pipefail
-          # Every updated dependency must be a patch update in an allowed ecosystem. An
-          # empty, missing or unparsable list is not allowed.
+          # Every updated dependency must be a patch or minor update in an allowed ecosystem.
+          # A major update, and an empty, missing or unparsable list, is not allowed.
           allowed='["go_modules","npm_and_yarn","gradle","pip"]'
           merge=false
           if printf '%s' "${UPDATES:-}" | jq -e --argjson allowed "${allowed}" '
             type == "array" and length > 0 and all(.[];
-              .updateType == "version-update:semver-patch"
+              (.updateType | IN("version-update:semver-patch", "version-update:semver-minor"))
               and (.packageEcosystem | IN($allowed[])))'; then
             merge=true
           fi
