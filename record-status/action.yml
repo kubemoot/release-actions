@@ -14,6 +14,12 @@ inputs:
   needs:
     description: The caller's toJSON(needs)
     required: true
+  required:
+    description: >-
+      Whitespace-separated job names from needs that must each have succeeded; a missing
+      or skipped one makes the status failure (skipped never counts as success on its own)
+    required: false
+    default: ''
   context:
     description: The status context
     required: false
@@ -31,6 +37,7 @@ runs:
         COMMITS: ${{ inputs.commits }}
         NEEDS: ${{ inputs.needs }}
         CONTEXT: ${{ inputs.context }}
+        REQUIRED: ${{ inputs.required }}
         RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         GH_TOKEN: ${{ inputs.token }}
         GH_REPO: ${{ github.repository }}

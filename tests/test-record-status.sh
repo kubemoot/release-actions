@@ -21,7 +21,8 @@ passed="{\"p\":{\"result\":\"${ok}\"},\"q\":{\"result\":\"skipped\"}}"
 broken="{\"p\":{\"result\":\"${ok}\"},\"q\":{\"result\":\"${bad}\"}}"
 idle='{"q":{"result":"skipped"}}'
 
-# run NAME WANT_EXIT WANT_LINES NEEDS COMMITS [GREP]: calls the script; counts the gh calls.
+# run NAME WANT_EXIT WANT_LINES NEEDS COMMITS [GREP]: calls the script (REQUIRED from the
+# environment); counts the gh calls.
 run() {
   local name="$1" want="$2" lines="$3" needs="$4" commits="$5" pattern="${6:-}" got n
   : > "${scratch}/log"
@@ -44,6 +45,14 @@ run "a repeated commit is recorded once" 0 1 "$passed" "${sha_a} ${sha_a}"
 run "a failure before any commit exists records nothing and exits 0" 0 0 "$broken" ""
 run "a pass with no commit is an error" 1 0 "$passed" ""
 run "a malformed commit is refused" 1 0 "$passed" "not-a-sha"
+export REQUIRED="p"
+run "a required job that succeeded records success" 0 1 "$passed" "$sha_a" "state=${ok}"
+run "a required job that was skipped records failure" 0 1 "{\"p\":{\"result\":\"skipped\"},\"q\":{\"result\":\"${ok}\"}}" "$sha_a" "state=${bad}"
+run "a required job missing from needs records failure" 0 1 "{\"q\":{\"result\":\"${ok}\"}}" "$sha_a" "state=${bad}"
+run "a required job that failed records failure" 0 1 "{\"p\":{\"result\":\"${bad}\"}}" "$sha_a" "state=${bad}"
+REQUIRED="p q"
+run "every required job must pass" 0 1 "$passed" "$sha_a" "state=${bad}"
+unset REQUIRED
 run "the context is sent" 0 1 "$passed" "$sha_a" "context=release/dry-run"
 
 : > "${scratch}/log"
