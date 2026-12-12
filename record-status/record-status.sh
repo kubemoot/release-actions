@@ -10,6 +10,10 @@
 #   COMMITS     whitespace-separated commit SHAs (one per candidate commit being published)
 #   NEEDS       the caller's toJSON(needs)
 #   CONTEXT     the status context, for example release/dry-run
+#   REQUIRED    optional whitespace-separated job names from NEEDS that must each be success; one
+#               that is missing or not success makes the status failure, whatever else passed
+#               (a skipped job never counts, since a reusable-workflow call reports success when
+#               its inner job was skipped)
 #   RUN_URL     the target_url of the status (the run's URL)
 #   GH_TOKEN    a token with statuses: write; GH_REPO the OWNER/REPO (or GITHUB_REPOSITORY)
 # Exit status: 0 recorded (or nothing to record on a failed run with no known commit),
@@ -27,6 +31,13 @@ repo="${GH_REPO:-${GITHUB_REPOSITORY:-}}"
 # The verdict: every need passed or was skipped, and one passed.
 failed="$(jq -r --arg ok "$ok" '[to_entries[] | select(.value.result != $ok and .value.result != "skipped") | .key] | join(", ")' <<<"$NEEDS")"
 passed="$(jq -r --arg ok "$ok" '[to_entries[] | select(.value.result == $ok)] | length' <<<"$NEEDS")"
+# Every required job must have run and passed.
+missing=""
+for job in ${REQUIRED:-}; do
+  result="$(jq -r --arg j "$job" '.[$j].result // "missing"' <<<"$NEEDS")"
+  [ "$result" = "$ok" ] || missing="${missing:+${missing}, }${job} (${result})"
+done
+failed="${failed}${missing:+${failed:+, }${missing}}"
 state="$ok"
 description="Publish Release dry run passed"
 if [ -n "$failed" ] || [ "$passed" -eq 0 ]; then
