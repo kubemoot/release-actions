@@ -1,0 +1,38 @@
+name: Record the dry run
+description: >-
+  Sets a commit status (default context release/dry-run) on each candidate commit a
+  Publish Release dry run covers: success when the calling job's needs all passed or were
+  skipped, failure otherwise, with the run URL as target_url. Call it from a last job that
+  needs every job of the dry run, runs always() and only on a dry run, and has
+  statuses: write on that job only. The job's own GITHUB_TOKEN is used; no secret is stored.
+
+inputs:
+  commits:
+    description: Whitespace-separated candidate commit SHAs (empty when the run never resolved one)
+    required: false
+    default: ''
+  needs:
+    description: The caller's toJSON(needs)
+    required: true
+  context:
+    description: The status context
+    required: false
+    default: release/dry-run
+  token:
+    description: A token with statuses write; the job's GITHUB_TOKEN
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        COMMITS: ${{ inputs.commits }}
+        NEEDS: ${{ inputs.needs }}
+        CONTEXT: ${{ inputs.context }}
+        RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        SCRIPT: ${{ github.action_path }}/record-status.sh
+      run: bash "${SCRIPT}"
