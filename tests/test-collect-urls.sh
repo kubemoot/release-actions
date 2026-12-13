@@ -58,6 +58,55 @@ out="${scratch}/urls.txt"
 expect "OUTPUT receives the URLs" 0 "1 URL(s)" "$(repo outfile 'https://kubemoot.org/docs/a/')" OUTPUT="$out"
 if grep -qx "https://kubemoot.org/docs/a/" "$out"; then echo "ok   the output file holds the URL"; else echo "FAIL the output file holds the URL"; fail=1; fi
 
+# files NAME PATH=CONTENT...: a git repository holding the given files (a path may sit in a directory).
+files() {
+  local name="$1" spec path
+  shift
+  mkdir -p "${scratch}/${name}"
+  git -C "${scratch}/${name}" init -q
+  for spec in "$@"; do
+    path="${spec%%=*}"
+    mkdir -p "$(dirname "${scratch}/${name}/${path}")"
+    printf '%s\n' "${spec#*=}" > "${scratch}/${name}/${path}"
+    git -C "${scratch}/${name}" add "$path"
+  done
+  echo "${scratch}/${name}"
+}
+# absent NAME ROOT URL: the run succeeds and its output has no line URL.
+absent() {
+  local name="$1" out
+  out="$(env ROOT="$2" MIN_URLS=0 bash "$script" 2>/dev/null)"
+  if grep -qxF -- "$3" <<<"$out"; then echo "FAIL ${name}"; printf '  %s\n' "$out"; fail=1; else echo "ok   ${name}"; fi
+}
+
+# Identifiers and test files are not links; a real link beside them still is.
+real='See https://kubemoot.org/docs/real/'
+# shellcheck disable=SC2016 # fixture text holds a literal $id
+ids="$(files ids "README.md=${real}" \
+  'p.go=const ProfileURI = "https://kubemoot.org/a2a/turn/v1"' \
+  'q.go=	profilePrefix = "https://kubemoot.org/a2a/turn/"' \
+  'r.go=var idNamespace = uuid.NewSHA1(uuid.NameSpaceURL, []byte("https://kubemoot.org/ompi/crew-memory"))' \
+  's.json={"$id": "https://kubemoot.org/schemas/map-v1.json", "$schema": "https://kubemoot.org/schemas/meta.json"}' \
+  't.go=ext := []Extension{{URI: "https://kubemoot.org/a2a/turn/v2"}}')"
+expect "a real link beside identifiers is collected" 0 "^https://kubemoot.org/docs/real/$" "$ids"
+for u in a2a/turn/v1 a2a/turn/ ompi/crew-memory schemas/map-v1.json schemas/meta.json a2a/turn/v2; do
+  absent "the identifier /${u} is not collected" "$ids" "https://kubemoot.org/${u}"
+done
+tests_repo="$(files tst "README.md=${real}" \
+  'x_test.go=want := "https://kubemoot.org/x"' 'web/a.test.ts=link("https://kubemoot.org/a")' \
+  'scripts/b.test.sh=expect 0 https://kubemoot.org/docs/x/' 'test/c.txt=https://kubemoot.org/nope/' \
+  'tests/d.txt=https://kubemoot.org/nope2/' 'testdata/e.txt=https://kubemoot.org/nope3/' 'pkg/test-f.sh=https://kubemoot.org/nope4/' 'a.spec.js=https://kubemoot.org/nope5/')"
+for u in x a docs/x/ nope/ nope2/ nope3/ nope4/ nope5/; do
+  absent "a test file's /${u} is not collected" "$tests_repo" "https://kubemoot.org/${u}"
+done
+expect "prose that contains the word Namespace still counts" 0 "^https://kubemoot.org/docs/ns/$" \
+  "$(files prose 'README.md=Namespace: see https://kubemoot.org/docs/ns/' 'Prefix.md=URI: [guide](https://kubemoot.org/docs/ns/)')"
+expect "a printed URL assigned to a url or link name counts" 0 "^https://kubemoot.org/get-kmctl$" \
+  "$(files url 'main.go=const installURL = "https://kubemoot.org/get-kmctl"')"
+expect "a URL in a test directory of an extra path is skipped, one beside it is collected" 0 "^https://kubemoot.org/docs/extra/$" \
+  "$(repo xrepo 'nothing')" EXTRA_PATHS="$(mkdir -p "${scratch}/ex/test" && echo 'https://kubemoot.org/skip/' >"${scratch}/ex/test/a.txt" && echo 'https://kubemoot.org/docs/extra/' >"${scratch}/ex/b.txt" && echo "${scratch}/ex")"
+absent "an extra path's test file URL is not collected" "$(repo xrepo2 'nothing')" "https://kubemoot.org/skip/"
+
 # A git whose grep has no PCRE: a stub that fails `git grep -P` and runs the real git otherwise.
 mkdir -p "${scratch}/bin"
 real_git="$(command -v git)"
