@@ -72,6 +72,13 @@ files() {
   done
   echo "${scratch}/${name}"
 }
+# present NAME ROOT URL [ENV...]: the run succeeds and its output has the line URL.
+present() {
+  local name="$1" root="$2" url="$3" out
+  shift 3
+  out="$(env ROOT="$root" MIN_URLS=0 "$@" bash "$script" 2>/dev/null)"
+  if grep -qxF -- "$url" <<<"$out"; then echo "ok   ${name}"; else echo "FAIL ${name}"; printf '  %s\n' "$out"; fail=1; fi
+}
 # absent NAME ROOT URL: the run succeeds and its output has no line URL.
 absent() {
   local name="$1" out
@@ -94,18 +101,47 @@ for u in a2a/turn/v1 a2a/turn/ ompi/crew-memory schemas/map-v1.json schemas/meta
 done
 tests_repo="$(files tst "README.md=${real}" \
   'x_test.go=want := "https://kubemoot.org/x"' 'web/a.test.ts=link("https://kubemoot.org/a")' \
-  'scripts/b.test.sh=expect 0 https://kubemoot.org/docs/x/' 'test/c.txt=https://kubemoot.org/nope/' \
-  'tests/d.txt=https://kubemoot.org/nope2/' 'testdata/e.txt=https://kubemoot.org/nope3/' 'pkg/test-f.sh=https://kubemoot.org/nope4/' 'a.spec.js=https://kubemoot.org/nope5/')"
-for u in x a docs/x/ nope/ nope2/ nope3/ nope4/ nope5/; do
+  'scripts/b.test.sh=expect 0 https://kubemoot.org/docs/x/' 'testdata/e.go=u := "https://kubemoot.org/nope3/"' \
+  '__tests__/g.js=u("https://kubemoot.org/nope6/")' 'pkg/fixtures/h.json={"u": "https://kubemoot.org/nope7/"}' 'a.spec.js=https://kubemoot.org/nope5/')"
+for u in x a docs/x/ nope3/ nope6/ nope7/ nope5/; do
   absent "a test file's /${u} is not collected" "$tests_repo" "https://kubemoot.org/${u}"
 done
+docs_in_tests="$(files tdocs 'test/guide.md=Read https://kubemoot.org/docs/guide-in-test/' 'tests/notes.txt=https://kubemoot.org/docs/notes-in-tests/' \
+  'testdata/doc.md=https://kubemoot.org/docs/doc-in-testdata/' 'x.test.md=https://kubemoot.org/docs/test-md/' 'test/code.go=u := "https://kubemoot.org/docs/code-in-test/"')"
+for u in guide-in-test notes-in-tests doc-in-testdata test-md code-in-test; do
+  present "a Markdown or text file is scanned whatever its path, and a test/ directory is not skipped: /docs/${u}/" "$docs_in_tests" "https://kubemoot.org/docs/${u}/"
+done
+names="$(files names \
+  'a.go=securityDocs = "https://kubemoot.org/docs/sec/"' \
+  'b.go=docsUri = "https://kubemoot.org/docs/uri/"' \
+  'c.go=docsPrefix = "https://kubemoot.org/docs/prefix/"' \
+  'd.go=docsURI: "https://kubemoot.org/docs/colon/"' \
+  'e.go=uuidish = "https://kubemoot.org/not-docs/ends-not-in-uri/"' \
+  'f.go=ids := []string{ProfileURI: "https://kubemoot.org/ids/one", Help: "https://kubemoot.org/docs/same-line/"}' \
+  'g.go=const Prefix = "https://kubemoot.org/ids/two"; see "https://kubemoot.org/docs/other-line/"' \
+  'h.go=const dupURI = "https://kubemoot.org/shared/"' \
+  'i.md=Also see https://kubemoot.org/shared/')"
+present "a name that merely contains uri does not hide its URL" "$names" "https://kubemoot.org/docs/sec/"
+present "a docsUri URL under /docs/ is kept" "$names" "https://kubemoot.org/docs/uri/"
+present "a docsPrefix URL under /docs/ is kept" "$names" "https://kubemoot.org/docs/prefix/"
+present "a docs URL after a colon assignment is kept" "$names" "https://kubemoot.org/docs/colon/"
+present "a name that does not end in uri keeps its URL" "$names" "https://kubemoot.org/not-docs/ends-not-in-uri/"
+absent "an identifier URL on a line with another URL is dropped" "$names" "https://kubemoot.org/ids/one"
+present "the other URL on that line is kept" "$names" "https://kubemoot.org/docs/same-line/"
+absent "a bare Prefix identifier is dropped" "$names" "https://kubemoot.org/ids/two"
+present "a docs URL after an identifier on one line is kept" "$names" "https://kubemoot.org/docs/other-line/"
+present "a URL that is an identifier in one file and a link in another is kept" "$names" "https://kubemoot.org/shared/"
 expect "prose that contains the word Namespace still counts" 0 "^https://kubemoot.org/docs/ns/$" \
   "$(files prose 'README.md=Namespace: see https://kubemoot.org/docs/ns/' 'Prefix.md=URI: [guide](https://kubemoot.org/docs/ns/)')"
 expect "a printed URL assigned to a url or link name counts" 0 "^https://kubemoot.org/get-kmctl$" \
   "$(files url 'main.go=const installURL = "https://kubemoot.org/get-kmctl"')"
-expect "a URL in a test directory of an extra path is skipped, one beside it is collected" 0 "^https://kubemoot.org/docs/extra/$" \
-  "$(repo xrepo 'nothing')" EXTRA_PATHS="$(mkdir -p "${scratch}/ex/test" && echo 'https://kubemoot.org/skip/' >"${scratch}/ex/test/a.txt" && echo 'https://kubemoot.org/docs/extra/' >"${scratch}/ex/b.txt" && echo "${scratch}/ex")"
-absent "an extra path's test file URL is not collected" "$(repo xrepo2 'nothing')" "https://kubemoot.org/skip/"
+mkdir -p "${scratch}/ex/testdata"
+echo 'https://kubemoot.org/skip/' >"${scratch}/ex/testdata/a.go"
+echo 'https://kubemoot.org/docs/extra/' >"${scratch}/ex/b.txt"
+echo 'https://kubemoot.org/docs/extra-doc/' >"${scratch}/ex/testdata/n.md"
+expect "an extra path's docs are collected, a testdata code file is not" 0 "^https://kubemoot.org/docs/extra/$" "$(repo xrepo 'nothing')" EXTRA_PATHS="${scratch}/ex"
+absent "an extra path's testdata code URL is not collected" "$(repo xrepo2 'nothing')" "https://kubemoot.org/skip/"
+present "an extra path's Markdown in testdata is collected" "$(repo xrepo3 'nothing')" "https://kubemoot.org/docs/extra-doc/" EXTRA_PATHS="${scratch}/ex"
 
 # A git whose grep has no PCRE: a stub that fails `git grep -P` and runs the real git otherwise.
 mkdir -p "${scratch}/bin"
