@@ -585,6 +585,12 @@ check_status "single refuses a named candidate whose final the commit's highest 
 git tag -d v0.4.0 v0.4.0-rc.2 >/dev/null
 check "single dry run tags nothing" "" "$(git tag -l v0.4.0)"
 check "single notes" "1" "$(grep -c '^- Another widget (' "${single_out}/notes.md")"
+hl_single="$(mktemp)"
+printf '<!-- release: 0.4 -->\nThing 0.4 adds widgets.\n\n### New\n\n- Widgets.\n' > "$hl_single"
+RC_TAG=v0.4.0-rc.0 DRY_RUN=true RL_HIGHLIGHTS_FILE="$hl_single" rl_promote_single v Thing "$single_out" >/dev/null 2>&1
+check "single notes lead with the highlights" "Thing 0.4 adds widgets." "$(head -1 "${single_out}/notes.md")"
+rm -f "$hl_single"
+RC_TAG=v0.4.0-rc.0 DRY_RUN=true rl_promote_single v Thing "$single_out" >/dev/null 2>&1
 check "single release line" "v0.4.0|Thing 0.4.0|notes.md" "$(tr '\t' '|' < "${single_out}/releases.tsv")"
 RL_NEW_TAGS=(); RL_NEW_TAG_SOURCES=()
 RC_TAG=latest DRY_RUN=false rl_promote_single v Thing "$single_out" >/dev/null 2>&1
