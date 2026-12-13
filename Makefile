@@ -14,5 +14,6 @@ verify: ## Lint (shellcheck) and run every test script
 	bash tests/test-all-checks-gate.sh
 	bash tests/test-dependabot-auto-merge.sh
 	bash tests/test-renovate-auto-merge.sh
+	bash tests/test-dependency-rollup.sh
 	bash tests/test-build-image-buildpacks.sh
 	bash tests/test-build-image-buildah.sh
