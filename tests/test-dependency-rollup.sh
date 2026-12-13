@@ -11,6 +11,7 @@ mkdir -p "${work}/bin"
 failures=0
 check() { if [ "$2" = "$3" ]; then echo "ok   $1"; else echo "FAIL $1: want [$2] got [$3]"; failures=$((failures + 1)); fi; }
 has() { if grep -qF -- "$2" <<< "$3"; then echo "ok   $1"; else echo "FAIL $1: [$2] not in the output"; failures=$((failures + 1)); fi; }
+nothas() { if grep -qF -- "$2" <<< "$3"; then echo "FAIL $1: [$2] is in the output"; failures=$((failures + 1)); else echo "ok   $1"; fi; }
 hasnot() { if grep -qF -- "$2" <<< "$3"; then echo "FAIL $1: [$2] is in the output"; failures=$((failures + 1)); else echo "ok   $1"; fi; }
 
 # The fake gh: org listing from repos, alerts from alerts.<repo> (already one JSON object per line) or
@@ -108,6 +109,8 @@ out=$(run); rc=$?
 check "a repository the app is not installed on exits 2" 2 "${rc}"
 has "the missing repository is named on stderr" "not installed on: crews" "${out}"
 has "the summary names the missing repository" "- crews: the GitHub App is not installed" "$(cat "${work}/summary")"
+has "stderr gives the missing repository its own cause" "- crews: the GitHub App is not installed" "${out}"
+nothas "stderr does not blame the token's permission for a missing install" "the token lacks" "${out}"
 has "the summary states the repositories covered" "Repositories covered (1): kubemoot" "$(cat "${work}/summary")"
 has "the covered repository is still read" "| kubemoot | low | x | 1 d |" "$(cat "${work}/summary")"
 

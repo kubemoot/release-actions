@@ -139,7 +139,8 @@ main() {
   write_summary
   if [ -n "$missing" ]; then echo "dependency-rollup: the GitHub App is not installed on: ${missing}" >&2; fi
   if [ "$unreadable" -gt 0 ]; then
-    echo "dependency-rollup: ${unreadable} repositor(ies) could not be read; the first cause: ${PERMISSION_HINT} or a GitHub error (see the summary)" >&2
+    echo "dependency-rollup: ${unreadable} repositor(ies) could not be read, each with its cause:" >&2
+    printf '%s' "$notes" >&2
     exit 2
   fi
   if [ "$stale" -gt 0 ]; then
