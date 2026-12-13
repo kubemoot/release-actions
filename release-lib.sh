@@ -585,30 +585,35 @@ rl_resolve_point() {
 
 # rl_highlights FILE FINAL: the hand-written highlights a release leads with, from the
 # optional FILE (the repository's .github/release-highlights.md, written during the
-# release wave). Format: an optional first line `<!-- release: X.Y -->` (or X.Y.Z) that
-# names the release the file is for, then an intro line, then groups under the headings
+# release wave). Format: the first line is `<!-- release: X.Y.Z -->`, the exact version
+# being published (FINAL without its tag prefix, so a patch release never repeats the
+# highlights of the one before), then an intro line, then groups under the headings
 # `### Breaking changes`, `### New`, `### Fixed` and `### Faster`. Prints the text
-# without the marker line. Prints nothing when FILE is unset, absent or empty, or when
-# its marker names another release than FINAL (a leftover of an earlier release, with a
-# warning on stderr). Fails on a heading that is not one of the four, so a typo shows in
-# the dry run.
+# without the marker line. Prints nothing when FILE is unset, absent or blank. Fails
+# with an ERROR when a non-blank file lacks the marker on its first line, has a
+# malformed marker, names another version, or has a heading that is not one of the four,
+# so the dry run shows it.
 rl_highlights() {
   local file="${1:-}" final="${2:-}" version marker text bad
   { [ -n "$file" ] && [ -f "$file" ]; } || return 0
+  text="$(cat "$file")"
+  [ -n "${text//[[:space:]]/}" ] || return 0
   version="${final##*[!0-9.]}"
-  marker="$(sed -nE '1,/./{s/^<!-- *release: *([0-9][0-9.]*) *-->$/\1/p}' "$file")"
-  if [ -n "$marker" ] && [ "$version" != "$marker" ] && [[ "$version" != "${marker}."* ]]; then
-    echo "WARNING: ${file} is for release ${marker}, not ${version}; leaving the highlights out" >&2
-    return 0
+  marker="$(head -n 1 "$file" | sed -nE 's/^<!-- release: ([0-9]+\.[0-9]+\.[0-9]+) -->$/\1/p')"
+  if [ -z "$marker" ]; then
+    echo "ERROR: ${file} must open with <!-- release: ${version} --> on its first line" >&2
+    return 1
   fi
-  bad="$(grep -E '^#{1,6} ' "$file" | grep -vxE '### (Breaking changes|New|Fixed|Faster)' || true)"
+  if [ "$marker" != "$version" ]; then
+    echo "ERROR: ${file} is for release ${marker}, not ${version}; write the highlights of this release" >&2
+    return 1
+  fi
+  bad="$(tail -n +2 "$file" | grep -E '^#{1,6} ' | grep -vxE '### (Breaking changes|New|Fixed|Faster)' || true)"
   if [ -n "$bad" ]; then
     echo "ERROR: ${file} has headings other than Breaking changes, New, Fixed and Faster (###): ${bad}" >&2
     return 1
   fi
-  text="$(grep -vE '^<!-- *release:.*-->$' "$file" || true)"
-  [ -n "${text//[[:space:]]/}" ] || return 0
-  printf '%s\n' "$text" | sed '/./,$!d'
+  tail -n +2 "$file" | sed '/./,$!d'
 }
 
 # rl_notes_document PREV SRC FINAL [PATH]: the release body: the highlights file named by
@@ -632,36 +637,43 @@ rl_notes_document() {
 # rl_release_notes FROM TO [PATH]: Markdown notes for the people who use the release,
 # from the conventional commits in FROM..TO (FROM empty: all history up to TO), limited to
 # commits touching PATH when given. The rule:
-#   kept:     breaking changes (!), feat (New), fix (Fixed), perf (Faster), each as its
-#             description without the type prefix, plus docs when RL_NOTES_DOCS=true (a
-#             repository whose product is its documentation);
-#   left out: every other type (test, ci, build, chore, style, refactor, revert); any
-#             type scoped test, tests, ci, build, deps, deps-dev, release, lint, sonar,
-#             sonarqube, review, style, tooling, chore, staging or quality; a feat, fix
-#             or perf whose description is about the linter, SonarQube, CodeQL, or a
-#             review round (lint, sonar, codeql, checkstyle, "review findings",
-#             "address review"); [skip ci] commits; commits a bot authored (an author
-#             name ending in [bot]); subjects that are not conventional.
+#   always kept: breaking changes, whoever wrote them: a `!` after the type, or a
+#             `BREAKING CHANGE:` / `BREAKING-CHANGE:` footer; even a bot's or [skip ci];
+#   kept:     feat (New), fix (Fixed), perf (Faster), each as its description without the
+#             type prefix, plus docs when RL_NOTES_DOCS=true (a repository whose product is
+#             its documentation);
+#   left out: every other type (test, ci, build, chore, style, refactor, revert); any type
+#             scoped test, tests, ci, build, deps, deps-dev, lint, sonar, sonarqube,
+#             tooling, chore, staging or quality (a deps commit about security, a CVE, a
+#             vulnerability or a GHSA stays); a feat, fix or perf that says "address(es)
+#             review findings/comments/feedback" or "satisfy the lint/linter/sonar/
+#             sonarqube/codeql"; [skip ci] commits; commits a bot authored (an author name
+#             ending in [bot]); subjects that are not conventional.
 #   exception: a commit with the trailer `Release-Notes: keep` is always kept, in the
-#             section of its type (New for feat, Faster for perf, Fixed for the rest,
-#             Breaking changes for !).
+#             section of its type (New for feat, Faster for perf, Fixed for the rest).
 # Prints nothing when no commit in the range affects users.
 rl_release_notes() {
-  local from="$1" to="$2" range paths=()
+  local from="$1" to="$2" range paths=() breaking
   range="$to"
   [ -n "$from" ] && range="${from}..${to}"
   [ -n "${3:-}" ] && paths=(-- "$3")
+  breaking="$(git log --no-merges --extended-regexp --grep='^BREAKING[ -]CHANGE:' --format='%h' "$range" "${paths[@]}")"
   git log --no-merges --format='%h%x09%s%x09%an%x09%(trailers:key=Release-Notes,valueonly,unfold,separator=%x2C)' "$range" "${paths[@]}" \
-    | { grep -vF '[skip ci]' || true; } \
-    | awk -F '\t' -v docs="${RL_NOTES_DOCS:-false}" '
+    | awk -F '\t' -v docs="${RL_NOTES_DOCS:-false}" -v breaking="$breaking" '
+        BEGIN {
+          n = split(breaking, hashes, "\n")
+          for (i = 1; i <= n; i++) if (hashes[i] != "") footer[hashes[i]] = 1
+        }
         function add(section, desc) {
           desc = toupper(substr(desc, 1, 1)) substr(desc, 2)
           body[section] = body[section] "- " desc " (" $1 ")\n"
         }
         function internal(scope, desc) {
-          if (scope ~ /^(test|tests|ci|build|deps|deps-dev|release|lint|sonar|sonarqube|review|style|tooling|chore|staging|quality)$/) return 1
+          if (scope ~ /^(test|tests|ci|build|deps|deps-dev|lint|sonar|sonarqube|tooling|chore|staging|quality)$/) {
+            return !(scope ~ /^deps/ && tolower(desc) ~ /security|cve|vulnerab|ghsa/)
+          }
           desc = tolower(desc)
-          return desc ~ /(^|[^a-z])(lint|linter|sonar|sonarqube|codeql|checkstyle)([^a-z]|$)/ || desc ~ /(review (finding|comment|feedback|round|fix)|address(es|ed)? review)/
+          return desc ~ /address(es|ed)? review (findings|comments|feedback)/ || desc ~ /satisfy (the )?(lint|linter|sonar|sonarqube|codeql)/
         }
         function section_of(type, keep) {
           if (type == "feat") return "feat"
@@ -671,14 +683,14 @@ rl_release_notes() {
           return ""
         }
         {
-          if ($3 ~ /\[bot\]$/) next
           if (!match($2, /^[a-z]+(\([^)]*\))?!?: /)) next
           head = substr($2, 1, RLENGTH - 2); desc = substr($2, RLENGTH + 1)
+          if (head ~ /!$/ || ($1 in footer)) { add("breaking", desc); next }
+          if ($3 ~ /\[bot\]$/ || index($2, "[skip ci]") > 0) next
           type = head; sub(/[(!].*/, "", type)
           scope = ""
           if (match(head, /\([^)]*\)/)) scope = substr(head, RSTART + 1, RLENGTH - 2)
           keep = ($4 == "keep")
-          if (head ~ /!$/) { add("breaking", desc); next }
           if (!keep && internal(scope, desc)) next
           section = section_of(type, keep)
           if (section != "") add(section, desc)

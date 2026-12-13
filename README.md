@@ -181,6 +181,28 @@ cosign verify <repository>@<digest> \
   --certificate-oidc-issuer https://token.actions.githubusercontent.com
 ```
 
+## Release notes
+
+`rl_notes_document` writes the release body: the highlights file, the filtered list of
+commits, and an "All commits" compare link.
+
+- **Filter** (`rl_release_notes`): breaking changes (a `!` or a `BREAKING CHANGE:` footer,
+  whoever wrote them), `feat` (New), `fix` (Fixed) and `perf` (Faster) are listed, plus
+  `docs` when `RL_NOTES_DOCS=true`. Other types, the scopes `test`, `tests`, `ci`, `build`,
+  `deps`, `deps-dev`, `lint`, `sonar`, `sonarqube`, `tooling`, `chore`, `staging` and
+  `quality`, "address review findings/comments/feedback", "satisfy the lint/linter/sonar/
+  sonarqube/codeql", `[skip ci]` and bot commits are left out. A `deps` commit that mentions
+  security, a CVE, a vulnerability or a GHSA stays.
+- **Keep a commit anyway:** add the trailer `Release-Notes: keep` to its message. It appears
+  under New (`feat`), Faster (`perf`) or Fixed (anything else).
+- **Highlights:** when `RL_HIGHLIGHTS_FILE` names a file (`.github/release-highlights.md`,
+  or `.github/release-highlights/<crew>.md` for a crew), its text leads the notes. The first
+  line must be `<!-- release: X.Y.Z -->`, the exact version being published, so a patch
+  release never repeats the highlights before it. Then an intro line and the groups
+  `### Breaking changes`, `### New`, `### Fixed` and `### Faster`. A missing, malformed or
+  mismatched marker, or another heading, fails with an ERROR, so the dry run shows it. A
+  blank or absent file is ignored.
+
 ## Versions
 
 Every push to main that passes CI is tagged `vX.Y.Z` and gets a GitHub Release. The
