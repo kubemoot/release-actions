@@ -5,7 +5,7 @@
 # stays on 0.x until a maintainer dispatches with allow_major. Nothing here runs as a
 # candidate (no image, no deployment), so the candidate X.Y.Z-rc.N is tagged straight
 # as its final X.Y.Z. Consumers pin the tag's commit sha with a "# vX.Y.Z" comment,
-# which Dependabot bumps.
+# which Renovate bumps.
 name: Release
 
 on:
