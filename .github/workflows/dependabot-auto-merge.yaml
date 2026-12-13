@@ -1,17 +1,32 @@
-# Turns on GitHub auto-merge for a Dependabot pull request that is a patch or minor update in an
-# ecosystem whose pull request checks build and test the changed code. Auto-merge merges only
-# after the repository's required checks pass; this workflow never bypasses them.
+# Turns on GitHub auto-merge for a dependency pull request that is safe to merge without a maintainer.
+# Two jobs, one per bot. Auto-merge merges only after the repository's required checks pass; this
+# workflow never bypasses them. Nothing is merged while the organization variable RELEASE_SITTING
+# is non-empty (a release sitting, or a freeze, is under way).
 #
-# Merged on their own: every updated dependency is semver-patch or semver-minor and the
-# ecosystem is gomod, npm, gradle or pip. Never merged on their own, left for a maintainer:
-# major updates, github-actions and docker updates (they change how builds and images are made,
-# which pull request checks do not exercise), and anything the metadata cannot classify.
+# Renovate (renovate[bot]) is the version updater; Dependabot (dependabot[bot]) now opens only
+# security-update pull requests. Renovate's own automerge is off in the shared preset, so this
+# workflow is the single place that decides, and the one that honors the freeze.
 #
-# Call it from each repository:
+# Renovate pull requests: merged on their own when every update is a patch (label update-patch) or
+# the pull request is a security fix (label security), and it touches nothing under
+# .github/workflows or .github/actions. Never merged on their own, left for the steward: minor
+# updates (labels update-minor, the weekly pass), major updates, digest, pin and other update
+# types (label update-other), and a security fix that is a major update. The preset
+# (kubemoot/.github default.json) puts these labels on every Renovate pull request, in one call,
+# so the decision reads the labels fresh from the pull request.
+#
+# Dependabot pull requests (security updates): merged on their own when every updated dependency
+# is semver-patch or semver-minor and the ecosystem is gomod, npm, gradle or pip. Never merged on
+# their own: major updates, github-actions and docker updates (they change how builds and images
+# are made, which pull request checks do not exercise), and anything the metadata cannot classify.
+#
+# Call it from each repository (the labeled type re-runs the decision when Renovate adds labels
+# after it opens the pull request):
 #
 #   name: Dependabot Auto-merge
 #   on:
 #     pull_request:
+#       types: [opened, synchronize, reopened, labeled]
 #   permissions:
 #     contents: read
 #   jobs:
@@ -32,8 +47,8 @@ permissions: {}
 
 jobs:
   auto-merge:
-    # Only a Dependabot pull request (a maintainer's re-run still merges), and only a branch of this repository (never a fork).
-    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    # Only a Dependabot pull request (a maintainer's re-run still merges), only a branch of this repository (never a fork), and never during a release sitting.
+    if: github.event.pull_request.user.login == 'dependabot[bot]' && github.event.pull_request.head.repo.full_name == github.repository && vars.RELEASE_SITTING == ''
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -64,6 +79,72 @@ jobs:
           fi
           echo "merge=${merge}" >> "${GITHUB_OUTPUT}"
           echo "Auto-merge: ${merge}"
+
+      - name: Enable auto-merge
+        if: steps.decide.outputs.merge == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --rebase "${PR_URL}"
+
+  renovate-auto-merge:
+    # Only a Renovate pull request (a maintainer's re-run still merges), and only a branch of this repository (never a fork).
+    if: github.event.pull_request.user.login == 'renovate[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write # auto-merge merges the pull request
+      pull-requests: write # turn auto-merge on
+    steps:
+      - name: Read the labels and the changed files
+        id: read
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          labels="$(gh api "repos/${REPO}/issues/${PR_NUMBER}/labels" --paginate --jq '[.[].name]' | jq -sc 'add // []')"
+          files="$(gh api "repos/${REPO}/pulls/${PR_NUMBER}/files" --paginate --jq '.[] | .filename, (.previous_filename // empty)')"
+          {
+            echo "labels=${labels}"
+            echo "files<<EOF_FILES"
+            echo "${files}"
+            echo "EOF_FILES"
+          } >> "${GITHUB_OUTPUT}"
+
+      - name: Decide
+        id: decide
+        env:
+          LABELS: ${{ steps.read.outputs.labels }}
+          FILES: ${{ steps.read.outputs.files }}
+          SITTING: ${{ vars.RELEASE_SITTING }}
+        run: |
+          set -euo pipefail
+          # Merge a patch update or a security fix; hold everything else. The first rule that
+          # applies decides. A missing or unparsable value never merges.
+          merge=false
+          reason="not a patch update or a security fix"
+          has() { printf '%s' "${LABELS:-}" | jq -e --arg l "$1" 'type == "array" and index($l) != null' > /dev/null 2>&1; }
+          if [ -n "$(printf '%s' "${SITTING:-}" | tr -d '[:space:]')" ]; then
+            reason="a release sitting is under way (RELEASE_SITTING is set)"
+          elif [ -z "$(printf '%s' "${FILES:-}" | tr -d '[:space:]')" ]; then
+            reason="no changed files were read"
+          elif printf '%s\n' "${FILES}" | grep -Eq '^\.github/(workflows|actions)/'; then
+            reason="it changes a workflow or an action (the steward merges those)"
+          elif has update-major; then
+            reason="a major update waits for the dashboard and the steward"
+          elif has security; then
+            merge=true
+            reason="a security fix"
+          elif has update-minor || has update-other; then
+            reason="a minor or other update waits for the steward's weekly pass"
+          elif has update-patch; then
+            merge=true
+            reason="a patch update"
+          fi
+          echo "merge=${merge}" >> "${GITHUB_OUTPUT}"
+          echo "Auto-merge: ${merge} (${reason})"
 
       - name: Enable auto-merge
         if: steps.decide.outputs.merge == 'true'

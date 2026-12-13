@@ -15,7 +15,8 @@ The release pipeline pieces that every Kubemoot repository shares, kept in one p
 | `tests/test-release-lib.sh` | Tests for `release-lib.sh` |
 | `tests/test-build-image-*.sh` | Tests for the build-image scripts |
 | `.github/workflows/all-checks.yaml` | Reusable workflow: the one required check for a pull request; waits for every other check on the commit and passes only when all passed or were skipped; it polls until every check and status has settled, then fails on any that is not success, skipped or neutral, and on two workflows producing the same check name; check runs of manual `workflow_dispatch` runs are ignored, so a manual test build cannot fail a pull request (it reads the Actions runs list, which needs a public repository: a private repository would need `actions: read` granted by the caller). Callers must grant `statuses: read` next to `checks: read` in their `pull-request.yaml` permissions |
-| `.github/workflows/dependabot-auto-merge.yaml` | Reusable workflow: turns on GitHub auto-merge for a Dependabot pull request whose every update is semver-patch or semver-minor in gomod, npm, gradle or pip; never for major, github-actions or docker updates. Auto-merge waits for the repository's required checks. The caller grants `contents: write` and `pull-requests: write` on the calling job only (without both the reusable job fails at startup) |
+| `.github/workflows/dependabot-auto-merge.yaml` | Reusable workflow with one job per bot. Renovate pull requests (`renovate[bot]`): turns on GitHub auto-merge for a patch update (label `update-patch`) or a security fix (label `security`); never for minor, major or other updates, never for a pull request that touches `.github/workflows` or `.github/actions`, and never while the organization variable `RELEASE_SITTING` is non-empty. Dependabot security-update pull requests: auto-merge when every update is semver-patch or semver-minor in gomod, npm, gradle or pip, outside a release sitting. Auto-merge waits for the repository's required checks. The caller triggers on `opened`, `synchronize`, `reopened` and `labeled` and grants `contents: write` and `pull-requests: write` on the calling job only |
+| `tests/test-dependabot-auto-merge.sh`, `tests/test-renovate-auto-merge.sh` | Tests for the two decision steps and the workflow's safety properties |
 
 ## Develop
 
@@ -23,7 +24,7 @@ The release pipeline pieces that every Kubemoot repository shares, kept in one p
 
 ## Use
 
-Pin the full commit sha of a release, with its tag in a comment, so Dependabot can bump it:
+Pin the full commit sha of a release, with its tag in a comment, so Renovate can bump it:
 
 ```yaml
       - uses: actions/checkout@v5
