@@ -1,0 +1,38 @@
+name: Check shipped URLs
+description: >-
+  Checks every https://kubemoot.org URL in the repository's tracked files (and in extra paths
+  such as the generated release notes) against the live site; a URL that fails there is checked
+  against the docs preview, because a page may exist only in the docs release published in the
+  same sitting, and passes with a note. Any other failure fails the step. Run it in the dry run
+  of Publish Release, on a runner that reaches the preview (the in-cluster runners). It needs
+  curl and git, reads the checkout, and writes nothing.
+
+inputs:
+  root:
+    description: The repository checkout to scan
+    required: false
+    default: ${{ github.workspace }}
+  extra-paths:
+    description: Whitespace-separated files or directories scanned in addition to tracked files
+    required: false
+    default: ''
+  live-base:
+    description: The live site
+    required: false
+    default: https://kubemoot.org
+  preview-base:
+    description: The docs preview
+    required: false
+    default: https://docs.lan.dijure.com
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        ROOT: ${{ inputs.root }}
+        EXTRA_PATHS: ${{ inputs.extra-paths }}
+        LIVE_BASE: ${{ inputs.live-base }}
+        PREVIEW_BASE: ${{ inputs.preview-base }}
+        SCRIPT: ${{ github.action_path }}/check-shipped-urls.sh
+      run: bash "${SCRIPT}"
