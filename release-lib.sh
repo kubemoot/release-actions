@@ -583,13 +583,44 @@ rl_resolve_point() {
   printf '%s\n' "$commit"
 }
 
-# rl_notes_document PREV SRC FINAL [PATH]: the release body: the user-facing notes since
+# rl_highlights FILE FINAL: the hand-written highlights a release leads with, from the
+# optional FILE (the repository's .github/release-highlights.md, written during the
+# release wave). Format: an optional first line `<!-- release: X.Y -->` (or X.Y.Z) that
+# names the release the file is for, then an intro line, then groups under the headings
+# `### Breaking changes`, `### New`, `### Fixed` and `### Faster`. Prints the text
+# without the marker line. Prints nothing when FILE is unset, absent or empty, or when
+# its marker names another release than FINAL (a leftover of an earlier release, with a
+# warning on stderr). Fails on a heading that is not one of the four, so a typo shows in
+# the dry run.
+rl_highlights() {
+  local file="${1:-}" final="${2:-}" version marker text bad
+  { [ -n "$file" ] && [ -f "$file" ]; } || return 0
+  version="${final##*[!0-9.]}"
+  marker="$(sed -nE '1,/./{s/^<!-- *release: *([0-9][0-9.]*) *-->$/\1/p}' "$file")"
+  if [ -n "$marker" ] && [ "$version" != "$marker" ] && [[ "$version" != "${marker}."* ]]; then
+    echo "WARNING: ${file} is for release ${marker}, not ${version}; leaving the highlights out" >&2
+    return 0
+  fi
+  bad="$(grep -E '^#{1,6} ' "$file" | grep -vxE '### (Breaking changes|New|Fixed|Faster)' || true)"
+  if [ -n "$bad" ]; then
+    echo "ERROR: ${file} has headings other than Breaking changes, New, Fixed and Faster (###): ${bad}" >&2
+    return 1
+  fi
+  text="$(grep -vE '^<!-- *release:.*-->$' "$file" || true)"
+  [ -n "${text//[[:space:]]/}" ] || return 0
+  printf '%s\n' "$text" | sed '/./,$!d'
+}
+
+# rl_notes_document PREV SRC FINAL [PATH]: the release body: the highlights file named by
+# RL_HIGHLIGHTS_FILE when it exists (see rl_highlights), then the user-facing notes since
 # PREV (limited to PATH when given), a single line when there are none, and a link to
 # every commit when the repository is known (GITHUB_SERVER_URL and GITHUB_REPOSITORY, set
 # in Actions).
 rl_notes_document() {
-  local prev="$1" src="$2" final="$3" notes
+  local prev="$1" src="$2" final="$3" notes highlights
+  highlights="$(rl_highlights "${RL_HIGHLIGHTS_FILE:-}" "$final")" || return 1
   notes="$(rl_release_notes "$prev" "$src" "${4:-}")"
+  [ -z "$highlights" ] || printf '%s\n\n' "$highlights"
   echo "## Changes${prev:+ since ${prev}}"
   echo
   if [ -n "$notes" ]; then printf '%s\n\n' "$notes"; else printf 'No user-facing changes: maintenance only.\n\n'; fi
@@ -600,24 +631,44 @@ rl_notes_document() {
 
 # rl_release_notes FROM TO [PATH]: Markdown notes for the people who use the release,
 # from the conventional commits in FROM..TO (FROM empty: all history up to TO), limited to
-# commits touching PATH when given. Only user-facing types appear: breaking changes,
-# feat, fix, and perf, each as its description without the type prefix, plus docs when
-# RL_NOTES_DOCS=true (a repository whose product is its documentation). Maintenance
-# (ci, chore, docs elsewhere, test, build, refactor, style), fixes scoped to tests, CI,
-# the build, or dependency bumps, [skip ci] commits, and every commit a bot authored
-# (an author name ending in [bot]) are left out.
+# commits touching PATH when given. The rule:
+#   kept:     breaking changes (!), feat (New), fix (Fixed), perf (Faster), each as its
+#             description without the type prefix, plus docs when RL_NOTES_DOCS=true (a
+#             repository whose product is its documentation);
+#   left out: every other type (test, ci, build, chore, style, refactor, revert); any
+#             type scoped test, tests, ci, build, deps, deps-dev, release, lint, sonar,
+#             sonarqube, review, style, tooling, chore, staging or quality; a feat, fix
+#             or perf whose description is about the linter, SonarQube, CodeQL, or a
+#             review round (lint, sonar, codeql, checkstyle, "review findings",
+#             "address review"); [skip ci] commits; commits a bot authored (an author
+#             name ending in [bot]); subjects that are not conventional.
+#   exception: a commit with the trailer `Release-Notes: keep` is always kept, in the
+#             section of its type (New for feat, Faster for perf, Fixed for the rest,
+#             Breaking changes for !).
 # Prints nothing when no commit in the range affects users.
 rl_release_notes() {
   local from="$1" to="$2" range paths=()
   range="$to"
   [ -n "$from" ] && range="${from}..${to}"
   [ -n "${3:-}" ] && paths=(-- "$3")
-  git log --no-merges --format='%h%x09%s%x09%an' "$range" "${paths[@]}" \
+  git log --no-merges --format='%h%x09%s%x09%an%x09%(trailers:key=Release-Notes,valueonly,unfold,separator=%x2C)' "$range" "${paths[@]}" \
     | { grep -vF '[skip ci]' || true; } \
     | awk -F '\t' -v docs="${RL_NOTES_DOCS:-false}" '
         function add(section, desc) {
           desc = toupper(substr(desc, 1, 1)) substr(desc, 2)
           body[section] = body[section] "- " desc " (" $1 ")\n"
+        }
+        function internal(scope, desc) {
+          if (scope ~ /^(test|tests|ci|build|deps|deps-dev|release|lint|sonar|sonarqube|review|style|tooling|chore|staging|quality)$/) return 1
+          desc = tolower(desc)
+          return desc ~ /(^|[^a-z])(lint|linter|sonar|sonarqube|codeql|checkstyle)([^a-z]|$)/ || desc ~ /(review (finding|comment|feedback|round|fix)|address(es|ed)? review)/
+        }
+        function section_of(type, keep) {
+          if (type == "feat") return "feat"
+          if (type == "perf") return "perf"
+          if (type == "fix" || keep) return "fix"
+          if (type == "docs" && docs == "true") return "docs"
+          return ""
         }
         {
           if ($3 ~ /\[bot\]$/) next
@@ -626,12 +677,11 @@ rl_release_notes() {
           type = head; sub(/[(!].*/, "", type)
           scope = ""
           if (match(head, /\([^)]*\)/)) scope = substr(head, RSTART + 1, RLENGTH - 2)
+          keep = ($4 == "keep")
           if (head ~ /!$/) { add("breaking", desc); next }
-          if (scope ~ /^(test|tests|ci|build|deps|deps-dev|release)$/) next
-          if (type == "feat") add("feat", desc)
-          else if (type == "fix") add("fix", desc)
-          else if (type == "perf") add("perf", desc)
-          else if (type == "docs" && docs == "true") add("docs", desc)
+          if (!keep && internal(scope, desc)) next
+          section = section_of(type, keep)
+          if (section != "") add(section, desc)
         }
         END {
           split("breaking feat fix perf docs", order, " ")
