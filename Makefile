@@ -10,7 +10,7 @@ verify: ## Lint (shellcheck) and run every test script
 	shellcheck -x $(SHELLCHECK_FILES)
 	bash tests/test-release-lib.sh
 	bash tests/test-record-status.sh
-	bash tests/test-check-shipped-urls.sh
+	bash tests/test-collect-urls.sh
 	bash tests/test-all-checks-gate.sh
 	bash tests/test-dependabot-auto-merge.sh
 	bash tests/test-build-image-buildpacks.sh
