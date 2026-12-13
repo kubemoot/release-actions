@@ -505,8 +505,8 @@ check "notes limited to a path" "" "$(rl_release_notes v0.1.0 "$c4" some/path)"
 commit_keep() { git commit -q --allow-empty -m "$1" -m "" -m "Release-Notes: keep"; git rev-parse HEAD; }
 n0=$(git rev-parse HEAD)
 for subject in "test: cover the parser" "ci: pin an action" "build: bump the toolchain" "chore: tidy the repo" \
-  "style: format the sources" "refactor: split the module" "fix(lint): satisfy the linter" "fix: resolve SonarQube findings" \
-  "fix: address review findings" "fix(review): rename a variable" "feat(sonar): split a method" "fix(staging): wait for the cluster"; do
+  "style: format the sources" "refactor: split the module" "fix(lint): satisfy the linter" "fix: satisfy SonarQube" \
+  "fix: address review findings" "fix: addresses review comments" "feat(sonar): split a method" "fix(staging): wait for the cluster"; do
   commit "$subject" >/dev/null
 done
 check "notes leave out internal commits" "" "$(rl_release_notes "$n0" HEAD)"
@@ -517,11 +517,11 @@ kept="$(rl_release_notes "$n0" HEAD)"
 check "notes keep a feature" "1" "$(grep -c '^- Add a dashboard tab (' <<<"$kept")"
 check "notes keep a fix" "1" "$(grep -c '^- Keep the selection on reload (' <<<"$kept")"
 check "notes keep a breaking change" "1" "$(grep -c '^- Rename the field (' <<<"$kept")"
-check "notes show no internal commit beside user-facing ones" "0" "$(grep -ciE 'linter|sonar|review|parser|toolchain' <<<"$kept" || true)"
+check "notes show no internal commit beside user-facing ones" "0" "$(grep -ciE 'linter|sonar|review findings|parser|toolchain' <<<"$kept" || true)"
 n1=$(git rev-parse HEAD)
 commit_keep "test: cover the upgrade path users run" >/dev/null
 commit_keep "fix(ci): the published image runs again" >/dev/null
-commit_keep "feat(review): suggest a reviewer" >/dev/null
+commit_keep "feat(sonar): suggest a reviewer" >/dev/null
 commit "fix(test): a flaky wait" >/dev/null
 exc="$(rl_release_notes "$n1" HEAD)"
 check "trailer keeps a test commit under Fixed" "1" "$(grep -A3 '^### Fixed' <<<"$exc" | grep -c '^- Cover the upgrade path users run (')"
@@ -529,8 +529,42 @@ check "trailer keeps a scoped fix" "1" "$(grep -c '^- The published image runs a
 check "trailer keeps a feature under New" "1" "$(grep -A2 '^### New' <<<"$exc" | grep -c '^- Suggest a reviewer (')"
 check "an untagged internal commit stays out beside a kept one" "0" "$(grep -c 'flaky wait' <<<"$exc" || true)"
 
+# The filter never drops a user-facing change.
+n2=$(git rev-parse HEAD)
+commit "fix: handle lint-style YAML" >/dev/null
+commit "feat: sonar MCP tool" >/dev/null
+commit "feat(review): suggest a reviewer" >/dev/null
+commit "fix(deps): bump x for CVE-2026-1234" >/dev/null
+commit "chore(deps): bump y" >/dev/null
+commit "fix(deps): bump z" >/dev/null
+commit "fix: address review findings" >/dev/null
+commit "fix(style): align the tab stops" >/dev/null
+commit "fix(release): the notes name the right tag" >/dev/null
+safe="$(rl_release_notes "$n2" HEAD)"
+check "a fix about lint-style YAML is kept" "1" "$(grep -c '^- Handle lint-style YAML (' <<<"$safe")"
+check "a feature named sonar is kept" "1" "$(grep -c '^- Sonar MCP tool (' <<<"$safe")"
+check "a review scope is kept without a trailer" "1" "$(grep -c '^- Suggest a reviewer (' <<<"$safe")"
+check "a deps fix about a CVE is kept" "1" "$(grep -c 'Bump x for CVE-2026-1234 (' <<<"$safe")"
+check "a deps bump is dropped" "0" "$(grep -cE 'Bump (y|z) \(' <<<"$safe" || true)"
+check "the narrow review phrase is dropped" "0" "$(grep -c 'Address review findings' <<<"$safe" || true)"
+check "a style scope is kept" "1" "$(grep -c '^- Align the tab stops (' <<<"$safe")"
+check "a release scope is kept" "1" "$(grep -c '^- The notes name the right tag (' <<<"$safe")"
+
+# Breaking changes are never dropped.
+n3=$(git rev-parse HEAD)
+git commit -q --allow-empty -m "refactor: change the wire format" -m "BREAKING CHANGE: clients must upgrade"
+git commit -q --allow-empty -m "chore: drop the old flag" -m "BREAKING-CHANGE: the flag is gone"
+git -c user.name="dependabot[bot]" -c user.email="bot@example.org" commit -q --allow-empty -m "fix!: bump a library [skip ci]"
+git commit -q --allow-empty -m "fix: say BREAKING CHANGE: in prose only" -m "this line mentions it, BREAKING CHANGE: but not at the start"
+brk="$(rl_release_notes "$n3" HEAD)"
+check "a BREAKING CHANGE footer without ! is breaking" "1" "$(grep -A8 '^### Breaking changes' <<<"$brk" | grep -c '^- Change the wire format (')"
+check "a BREAKING-CHANGE footer is breaking" "1" "$(grep -A8 '^### Breaking changes' <<<"$brk" | grep -c '^- Drop the old flag (')"
+check "a bot's breaking commit with [skip ci] is kept" "1" "$(grep -c 'Bump a library \[skip ci\] (' <<<"$brk")"
+check "a mention in prose is not breaking" "0" "$(awk '/^### /{s=$0} s=="### Breaking changes" && /in prose only/' <<<"$brk" | wc -l | tr -d ' ')"
+git reset -q --hard "$n2"
+
 hl="$(mktemp)"
-printf '<!-- release: 9.9 -->\nThis release adds a tab.\n\n### New\n\n- A dashboard tab.\n\n### Faster\n\n- Reloads.\n' > "$hl"
+printf '<!-- release: 9.9.1 -->\nThis release adds a tab.\n\n### New\n\n- A dashboard tab.\n\n### Faster\n\n- Reloads.\n' > "$hl"
 hdoc="$(RL_HIGHLIGHTS_FILE="$hl" GITHUB_REPOSITORY=acme/thing rl_notes_document "$n0" "$n1" v9.9.1)"
 check "highlights come first" "This release adds a tab." "$(head -1 <<<"$hdoc")"
 check "highlights drop the marker line" "0" "$(grep -c 'release: 9.9' <<<"$hdoc" || true)"
@@ -539,9 +573,21 @@ check "highlights are followed by the filtered list" "1" "$(grep -c '^- Add a da
 check "highlights end with the compare link" "1" "$(tail -1 <<<"$hdoc" | grep -c '^All commits: ')"
 check "no highlights file leaves the notes as the list" "## Changes since ${n0}" "$(RL_HIGHLIGHTS_FILE="${hl}.absent" rl_notes_document "$n0" "$n1" v9.9.1 | head -1)"
 check "unset highlights file leaves the notes as the list" "## Changes since ${n0}" "$(rl_notes_document "$n0" "$n1" v9.9.1 | head -1)"
-check "highlights of another release are left out" "## Changes since ${n0}" "$(RL_HIGHLIGHTS_FILE="$hl" rl_notes_document "$n0" "$n1" v9.10.0 2>/dev/null | head -1)"
-check "highlights match a prefixed final tag" "This release adds a tab." "$(RL_HIGHLIGHTS_FILE="$hl" rl_notes_document "$n0" "$n1" crew-v9.9.0 | head -1)"
-printf '### Added\n\n- Something.\n' > "$hl"
+check "highlights match a prefixed final tag" "This release adds a tab." "$(sed -i 's/9\.9\.1/9.9.0/' "$hl"; RL_HIGHLIGHTS_FILE="$hl" rl_notes_document "$n0" "$n1" crew-v9.9.0 | head -1)"
+check_status "highlights of another version fail" 1 env RL_HIGHLIGHTS_FILE="$hl" bash -c "source '${lib}'; rl_notes_document '' HEAD v9.9.1"
+check "a mismatch says which versions" "1" "$(RL_HIGHLIGHTS_FILE="$hl" rl_notes_document "" HEAD v9.9.1 2>&1 >/dev/null | grep -c 'is for release 9.9.0, not 9.9.1')"
+printf 'This release adds a tab.\n\n### New\n\n- A tab.\n' > "$hl"
+check_status "highlights without a marker fail" 1 env RL_HIGHLIGHTS_FILE="$hl" bash -c "source '${lib}'; rl_notes_document '' HEAD v9.9.1"
+check "the missing marker is named" "1" "$(RL_HIGHLIGHTS_FILE="$hl" rl_notes_document "" HEAD v9.9.1 2>&1 >/dev/null | grep -c 'must open with <!-- release: 9.9.1 -->')"
+printf '<!-- release: 9.9 -->\nIntro.\n' > "$hl"
+check_status "a malformed marker (two parts) fails" 1 env RL_HIGHLIGHTS_FILE="$hl" bash -c "source '${lib}'; rl_notes_document '' HEAD v9.9.1"
+printf '<!-- Release: 9.9.1 -->\nIntro.\n' > "$hl"
+check_status "a malformed marker (case) fails" 1 env RL_HIGHLIGHTS_FILE="$hl" bash -c "source '${lib}'; rl_notes_document '' HEAD v9.9.1"
+printf 'Intro.\n<!-- release: 9.9.1 -->\n' > "$hl"
+check_status "a marker on line 2 fails" 1 env RL_HIGHLIGHTS_FILE="$hl" bash -c "source '${lib}'; rl_notes_document '' HEAD v9.9.1"
+printf '\n<!-- release: 9.9.1 -->\nIntro.\n' > "$hl"
+check_status "a marker after a blank first line fails" 1 env RL_HIGHLIGHTS_FILE="$hl" bash -c "source '${lib}'; rl_notes_document '' HEAD v9.9.1"
+printf '<!-- release: 9.9.1 -->\n### Added\n\n- Something.\n' > "$hl"
 check_status "highlights with an unknown heading fail" 1 env RL_HIGHLIGHTS_FILE="$hl" bash -c "source '${lib}'; rl_notes_document '' HEAD v1.0.0"
 : > "$hl"
 check "an empty highlights file is ignored" "## Changes" "$(RL_HIGHLIGHTS_FILE="$hl" rl_notes_document "" "$n1" v9.9.1 | head -1)"
@@ -586,7 +632,7 @@ git tag -d v0.4.0 v0.4.0-rc.2 >/dev/null
 check "single dry run tags nothing" "" "$(git tag -l v0.4.0)"
 check "single notes" "1" "$(grep -c '^- Another widget (' "${single_out}/notes.md")"
 hl_single="$(mktemp)"
-printf '<!-- release: 0.4 -->\nThing 0.4 adds widgets.\n\n### New\n\n- Widgets.\n' > "$hl_single"
+printf '<!-- release: 0.4.0 -->\nThing 0.4 adds widgets.\n\n### New\n\n- Widgets.\n' > "$hl_single"
 RC_TAG=v0.4.0-rc.0 DRY_RUN=true RL_HIGHLIGHTS_FILE="$hl_single" rl_promote_single v Thing "$single_out" >/dev/null 2>&1
 check "single notes lead with the highlights" "Thing 0.4 adds widgets." "$(head -1 "${single_out}/notes.md")"
 rm -f "$hl_single"
