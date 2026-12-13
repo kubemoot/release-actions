@@ -21,9 +21,9 @@ inputs:
     required: false
     default: https://kubemoot.org
   preview-base:
-    description: The docs preview
+    description: The docs preview (pass the repository variable that holds its address)
     required: false
-    default: https://docs.lan.dijure.com
+    default: ''
 
 runs:
   using: composite

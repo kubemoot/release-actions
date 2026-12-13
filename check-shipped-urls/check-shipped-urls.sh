@@ -10,13 +10,14 @@
 #   ROOT          the repository checkout (default: the current directory)
 #   EXTRA_PATHS   whitespace-separated files or directories scanned in addition to tracked files
 #   LIVE_BASE     the live site (default https://kubemoot.org)
-#   PREVIEW_BASE  the docs preview (default https://docs.lan.dijure.com)
+#   PREVIEW_BASE  the docs preview (a LAN address the caller passes from a repository variable;
+#                 empty means no preview, so a URL missing from the live site fails)
 # Exit status: 0 every URL resolves, 1 at least one does not, 64 usage.
 set -euo pipefail
 
 site=https://kubemoot.org
 live="${LIVE_BASE:-$site}"
-preview="${PREVIEW_BASE:-https://docs.lan.dijure.com}"
+preview="${PREVIEW_BASE:-}"
 root="${ROOT:-.}"
 [[ -d "$root" ]] || { echo "::error::ROOT ${root} is not a directory" >&2; exit 64; }
 # The host must end at kubemoot.org (not kubemoot.org.example); the rest is the URL's path.
@@ -35,6 +36,7 @@ collect_urls() {
 
 # reachable BASE URL: true when the URL's path answers 2xx on BASE (redirects followed).
 reachable() {
+  [[ -n "$1" ]] || return 1
   local path="${2#"$site"}"
   curl -fsSL -o /dev/null --max-time 20 --retry 2 --retry-delay 2 "${1}${path%%#*}" 2>/dev/null
 }

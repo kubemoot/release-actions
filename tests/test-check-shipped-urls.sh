@@ -81,6 +81,7 @@ expect "a bad URL in the release notes fails" 1 "docs/gone/" "$(repo clean "noth
 echo "Install: ${only_preview}" > "${notes}/notes.md"
 expect "a preview-only URL in the release notes passes" 0 "notice::" "$(repo clean2 "nothing")" EXTRA_PATHS="$notes"
 expect "a preview that is down does not rescue a bad URL" 1 "answers on neither" "$(repo down "${only_preview}")" PREVIEW_BASE=http://127.0.0.1:9
+expect "no preview configured does not rescue a bad URL" 1 "answers on neither" "$(repo nopreview "${only_preview}")" PREVIEW_BASE=
 expect "a missing ROOT is a usage error" 64 "is not a directory" "${scratch}/nowhere"
 
 exit "$fail"
