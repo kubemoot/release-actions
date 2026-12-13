@@ -133,6 +133,7 @@ jobs:
           # Anyone with triage rights can add a label, so a label counts only when the last
           # labeled or unlabeled event for it was Renovate adding it. A person's label, and a
           # label a person re-added after Renovate removed it, are dropped.
+          # EVENTS replaces the API read in tests/test-renovate-auto-merge.sh only.
           events="${EVENTS:-}"
           if [ -z "${events}" ]; then
             events="$(gh api "repos/${REPO}/issues/${PR_NUMBER}/events" --paginate --jq '[.[] | select(.event == "labeled" or .event == "unlabeled") | {event, label: .label.name, actor: .actor.login}]' | jq -sc 'add // []')"
@@ -140,7 +141,11 @@ jobs:
           trusted="$(printf '%s' "${LABELS:-}" | jq -c --argjson ev "${events}" '
             if type == "array" and ($ev | type) == "array"
             then [.[] as $l | select(([$ev[] | select(.label == $l)] | last | (.event == "labeled" and .actor == "renovate[bot]")) // false) | $l]
-            else [] end' 2> /dev/null || echo '[]')"
+            else [] end' 2> /dev/null)" || {
+            # Fail closed, and say so: no label is trusted, so nothing merges.
+            echo "::warning::could not read the label events; no label counts and nothing merges"
+            trusted='[]'
+          }
           echo "labels=${trusted}" >> "${GITHUB_OUTPUT}"
           echo "Labels Renovate wrote: ${trusted}"
 
