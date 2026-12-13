@@ -9,9 +9,11 @@ scratch="$(mktemp -d)"
 trap 'rm -rf "${scratch}"' EXIT
 fail=0
 
-# The stub exits with the code in LEAKS_RC, so a test chooses what gitleaks says.
+# The stub logs its subcommand and exits with the code in LEAKS_RC, so a test chooses what
+# gitleaks says.
 cat > "${scratch}/gitleaks" <<'STUB'
 #!/usr/bin/env bash
+echo "$1" >> "${GITLEAKS_LOG:-/dev/null}"
 exit "${LEAKS_RC:-0}"
 STUB
 chmod +x "${scratch}/gitleaks"
@@ -96,5 +98,43 @@ LEAKS_RC=2 expect "a gitleaks that cannot run is an error" 2 leak
 got=0
 ROOT="${scratch}/leak" GITLEAKS_BIN="${scratch}/absent" bash "$script" >"${scratch}/out" 2>&1 || got=$?
 if [ "$got" -eq 2 ] && grep -q "gitleaks not found" "${scratch}/out"; then echo "ok   a missing gitleaks is an error"; else echo "FAIL a missing gitleaks exits ${got}"; fail=1; fi
+
+# Outside a git repository: every file under ROOT, except the directories skipped at the root.
+mkdir -p "${scratch}/plain/node_modules" "${scratch}/plain/docs/node_modules"
+echo "see ${host}" > "${scratch}/plain/page.md"
+expect "a tree that is not a repository is scanned" 1 plain "page.md:1:dijure-domain"
+printf 'page.md|dijure-domain|a published contact\n' > "${scratch}/plain/.public-safety-allow"
+expect "the allowlist works outside a repository" 0 plain
+echo "node ${host}" > "${scratch}/plain/node_modules/x.md"
+expect "node_modules at the root is skipped" 0 plain
+echo "node ${host}" > "${scratch}/plain/docs/node_modules/x.md"
+expect "a nested node_modules is scanned" 1 plain "docs/node_modules/x.md:1:dijure-domain"
+
+# An untracked file of a repository is not read.
+repo untracked
+echo "see ${host}" > "${scratch}/untracked/loose.md"
+expect "an untracked file in a repository is not scanned" 0 untracked
+
+# gitleaks reads the history of a repository and the directory of a plain tree.
+: > "${scratch}/gl.log"
+GITLEAKS_LOG="${scratch}/gl.log" expect "gitleaks runs" 0 clean
+printf 'dir\n' > "${scratch}/gl.want"
+rm -f "${scratch}/plain/.public-safety-allow" "${scratch}/plain/node_modules/x.md" "${scratch}/plain/docs/node_modules/x.md" "${scratch}/plain/page.md"
+: > "${scratch}/gl2.log"
+GITLEAKS_LOG="${scratch}/gl2.log" expect "gitleaks runs on a plain tree" 0 plain
+if [ "$(cat "${scratch}/gl.log")" = git ] && [ "$(cat "${scratch}/gl2.log")" = dir ]; then
+  echo "ok   gitleaks scans git history for a repository and the directory for a plain tree"
+else
+  echo "FAIL gitleaks modes: $(cat "${scratch}/gl.log") / $(cat "${scratch}/gl2.log")"; fail=1
+fi
+
+# The root can be the first argument.
+got=0
+GITLEAKS_BIN="${scratch}/gitleaks" bash "$script" "${scratch}/host" >"${scratch}/out" 2>&1 || got=$?
+if [ "$got" -eq 0 ]; then echo "ok   the root is the first argument"; else echo "FAIL the root argument exits ${got}"; fail=1; fi
+echo "see ${host}" > "${scratch}/host/more.md"; git -C "${scratch}/host" add more.md
+got=0
+GITLEAKS_BIN="${scratch}/gitleaks" bash "$script" "${scratch}/host" >"${scratch}/out" 2>&1 || got=$?
+if [ "$got" -eq 1 ]; then echo "ok   a finding under the root argument fails"; else echo "FAIL the root argument exits ${got}, want 1"; fail=1; fi
 
 exit "$fail"

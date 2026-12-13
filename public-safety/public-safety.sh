@@ -13,8 +13,13 @@
 # An entry covers exactly that file and that pattern, so one entry never hides another file or
 # another kind of finding. A line without a reason is an error (exit 2).
 #
+# Scope: the files git tracks when ROOT is a git repository (gitleaks scans every commit);
+# otherwise every file under ROOT except the .git, node_modules, public, resources, .tools and
+# _docs directories at ROOT (gitleaks scans the directory).
+#
+# Usage: public-safety.sh [ROOT]
 # Environment:
-#   ROOT               the repository to scan (default: the current directory)
+#   ROOT               the repository to scan when no argument is given (default: the current directory)
 #   PATTERNS           space-separated pattern names (default: every name and secret pattern)
 #   PRIVATE_ADDRESSES  true adds the three private-address patterns
 #   GITLEAKS_BIN       the gitleaks binary (default: gitleaks on PATH)
@@ -23,7 +28,8 @@
 set -euo pipefail
 
 me="public-safety"
-root="$(cd "${ROOT:-.}" && pwd)"
+root="$(cd "${1:-${ROOT:-.}}" && pwd)"
+skipped_dirs=(.git node_modules public resources .tools _docs)
 allow="${root}/.public-safety-allow"
 gitleaks="${GITLEAKS_BIN:-gitleaks}"
 
@@ -86,11 +92,24 @@ scan_pattern() {
 
 run_gitleaks() {
   command -v "$gitleaks" >/dev/null 2>&1 || [ -x "$gitleaks" ] || { echo "${me}: gitleaks not found" >&2; return 2; }
-  "$gitleaks" git --no-banner --redact --exit-code 1 "$root" >&2
+  local mode=dir
+  [ ! -e "$root/.git" ] || mode=git
+  "$gitleaks" "$mode" --no-banner --redact --exit-code 1 "$root" >&2
+}
+
+# list_files: the NUL-separated paths to scan, relative to ROOT.
+list_files() {
+  if [ -e "$root/.git" ]; then
+    git -C "$root" ls-files -z -- ':!.public-safety-allow'
+    return
+  fi
+  local prune=() dir
+  for dir in "${skipped_dirs[@]}"; do prune+=(-path "$root/$dir" -o); done
+  find "$root" \( "${prune[@]}" -false \) -prune -o -type f ! -name .public-safety-allow -print0 | sed -z "s|^${root}/||"
 }
 
 validate_allowlist || exit 2
-mapfile -d '' files < <(git -C "$root" ls-files -z -- ':!.public-safety-allow')
+mapfile -d '' files < <(list_files)
 found=0
 for name in $patterns; do
   rc=0
