@@ -1,0 +1,37 @@
+name: Require release evidence
+description: >-
+  The read-only gate of Publish Release. Refuses unless the commit about to be published
+  carries a success status for each release check the steward's preflight reads (staging,
+  release/dry-run, release/walkthrough, and any a caller adds). Reads commit statuses only;
+  it records nothing and runs nothing. A dry run only reports. Give the job statuses: read.
+
+inputs:
+  commit:
+    description: The commit about to be published (40 hex characters)
+    required: true
+  contexts:
+    description: Space-separated status contexts that must each be success
+    required: false
+    default: staging release/dry-run release/walkthrough
+  dry-run:
+    description: 'true reports what a real run would refuse and never fails'
+    required: false
+    default: 'false'
+  token:
+    description: A token with statuses read; the job's GITHUB_TOKEN
+    required: false
+    default: ${{ github.token }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        COMMIT: ${{ inputs.commit }}
+        CONTEXTS: ${{ inputs.contexts }}
+        DRY_RUN: ${{ inputs.dry-run }}
+        GH_TOKEN: ${{ inputs.token }}
+        GH_REPO: ${{ github.repository }}
+        GITHUB_API_URL: ${{ github.api_url }}
+        SCRIPT: ${{ github.action_path }}/require-release-evidence.sh
+      run: bash "${SCRIPT}"
