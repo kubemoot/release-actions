@@ -18,9 +18,12 @@ hasnot() { if grep -qF -- "$2" <<< "$3"; then echo "FAIL $1: [$2] is in the outp
 cat > "${work}/bin/gh" << 'SH'
 #!/usr/bin/env bash
 route=""
-for a in "$@"; do case "$a" in orgs/* | repos/*) route="$a" ;; esac; done
+for a in "$@"; do case "$a" in orgs/* | repos/* | installation/*) route="$a" ;; esac; done
 repo="${route#repos/*/}"; repo="${repo%%/*}"
 case "$route" in
+  installation/*)
+    if [ -f "$STUB/installed" ]; then names="$(cat "$STUB/installed")"; else names="$(cat "$STUB/repos" 2> /dev/null)"; fi
+    printf '%s\n' "$names" | grep -v '^$' ; exit 0 ;;
   orgs/*) cat "$STUB/repos" 2> /dev/null || exit 1 ;;
   */dependabot/alerts*)
     if [ -f "$STUB/alerts.$repo.err" ]; then cat "$STUB/alerts.$repo.err" >&2; exit 1; fi
@@ -97,6 +100,30 @@ out=$(run); check "an organization that cannot be listed exits 2" 2 "$?"
 scenario emptylist
 : > "${STUB}/repos"
 run > /dev/null; check "an organization with no repositories exits 2, never 0" 2 "$?"
+
+scenario missingInstall
+printf 'kubemoot\n' > "${STUB}/installed"
+alert 11 low x 1 > "${STUB}/alerts.kubemoot"
+out=$(run); rc=$?
+check "a repository the app is not installed on exits 2" 2 "${rc}"
+has "the missing repository is named on stderr" "not installed on: crews" "${out}"
+has "the summary names the missing repository" "- crews: the GitHub App is not installed" "$(cat "${work}/summary")"
+has "the summary states the repositories covered" "Repositories covered (1): kubemoot" "$(cat "${work}/summary")"
+has "the covered repository is still read" "| kubemoot | low | x | 1 d |" "$(cat "${work}/summary")"
+
+scenario twoMissing
+printf 'kubemoot\n' > "${STUB}/installed"; printf 'kubemoot\ncrews\ninfra\n' > "${STUB}/repos"
+out=$(run); has "every missing repository is named" "not installed on: crews infra" "${out}"
+
+scenario installListFails
+printf 'kubemoot\ncrews\n' > "${STUB}/repos"
+cat > "${work}/bin/gh.real" < "${work}/bin/gh"
+sed -i 's#^  installation/\*)#  installation/*) exit 1 ;;\n  installation_unused/*)#' "${work}/bin/gh"
+run > /dev/null; check "an installation list that cannot be read exits 2" 2 "$?"
+cp "${work}/bin/gh.real" "${work}/bin/gh"; rm "${work}/bin/gh.real"
+
+scenario allCovered
+out=$(run); has "all covered lists both repositories" "Repositories covered (2): kubemoot crews" "$(cat "${work}/summary")"
 
 scenario repoOverride
 alert 9 critical x 30 > "${STUB}/alerts.crews"

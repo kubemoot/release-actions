@@ -10,12 +10,15 @@
 #                     release GitHub App); its absence of that permission fails the run, naming it
 #        OWNER        the organization (default kubemoot)
 #        REPOS        space-separated repository names (default: every non-archived repository
-#                     of the organization the token can see)
+#                     of the organization, from the public list)
 #        MAX_AGE_DAYS the age past which a high or critical alert fails the run (default 7)
 #        NOW          the current epoch seconds (default: the clock; for the tests)
 #        SUMMARY_FILE where the Markdown goes (default $GITHUB_STEP_SUMMARY, else stdout)
+#        The GitHub App is installed on selected repositories only, so the organization's list is
+#        compared with the installation's (GET /installation/repositories): a repository the
+#        installation lacks cannot be read, fails the run, and is named (never silently skipped).
 # Exit:  0 nothing stale, 1 a high or critical alert older than MAX_AGE_DAYS, 2 a repository
-#        could not be read (missing permission included).
+#        could not be read (missing permission or missing installation included).
 # Needs gh and jq. Test: bash tests/test-dependency-rollup.sh
 set -uo pipefail
 
@@ -36,6 +39,10 @@ list_repos() {
 }
 
 # alerts REPO: one JSON object per open alert on stdout; returns 0 read, 3 disabled, 4 no permission, 5 other failure.
+list_installed() {
+  gh api --paginate "installation/repositories?per_page=100" --jq '.repositories[] | select(.archived | not) | .name'
+}
+
 alerts() {
   local out err
   err="$(mktemp)"
@@ -84,6 +91,8 @@ write_summary() {
   {
     echo "## Dependency roll-up for ${OWNER}"
     echo
+    echo "Repositories covered (${covered_count}): ${covered:-none}"
+    echo
     echo "Open Dependabot security alerts. A high or critical alert open more than ${MAX_AGE_DAYS} days fails this run."
     echo
     if [ -n "$rows" ]; then
@@ -101,16 +110,34 @@ write_summary() {
   } >> "$SUMMARY_FILE"
 }
 
+# split_by_installation: sets covered (repositories the installation has) and records each repository
+# it lacks in notes, counted as unreadable.
+split_by_installation() {
+  local repos="$1" installed repo
+  installed="$(list_installed)" || { echo "dependency-rollup: the installation's repositories could not be listed" >&2; exit 2; }
+  covered=""; covered_count=0
+  for repo in $repos; do
+    if grep -qxF -- "$repo" <<< "$installed"; then
+      covered+="${covered:+ }${repo}"; covered_count=$((covered_count + 1))
+    else
+      unreadable=$((unreadable + 1)); missing+="${missing:+ }${repo}"
+      notes+="- ${repo}: the GitHub App is not installed on this repository, so its alerts cannot be read"$'\n'
+    fi
+  done
+}
+
 main() {
   local repos repo
-  dashboards=""
+  dashboards=""; covered=""; covered_count=0; missing=""
   repos="${REPOS:-}"
   if [ -z "$repos" ]; then
     repos="$(list_repos)" || { echo "dependency-rollup: the repositories of ${OWNER} could not be listed" >&2; exit 2; }
   fi
   [ -n "$repos" ] || { echo "dependency-rollup: no repositories to read" >&2; exit 2; }
-  for repo in $repos; do scan_repo "$repo"; done
+  split_by_installation "$repos"
+  for repo in $covered; do scan_repo "$repo"; done
   write_summary
+  if [ -n "$missing" ]; then echo "dependency-rollup: the GitHub App is not installed on: ${missing}" >&2; fi
   if [ "$unreadable" -gt 0 ]; then
     echo "dependency-rollup: ${unreadable} repositor(ies) could not be read; the first cause: ${PERMISSION_HINT} or a GitHub error (see the summary)" >&2
     exit 2
