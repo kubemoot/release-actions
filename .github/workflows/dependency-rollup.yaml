@@ -7,7 +7,9 @@
 # installation token from the kubemoot-release-bot GitHub App, asking only for
 # vulnerability-alerts: read (plus the metadata every token carries). The App needs the
 # repository permission "Dependabot alerts: read" granted and approved for the organization; until
-# then the alerts API answers 403 and this run fails naming that permission. Covers the kubemoot
+# then the alerts API answers 403 and this run fails naming that permission. The App is installed on
+# selected repositories, so the script also compares them with the organization's and fails naming any
+# repository the installation lacks. Covers the kubemoot
 # organization only. Monday 12:00 UTC, after Renovate's window (before 6am US Eastern).
 name: Dependency Roll-up
 
