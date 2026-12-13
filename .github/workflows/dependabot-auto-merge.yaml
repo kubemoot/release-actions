@@ -7,13 +7,15 @@
 # security-update pull requests. Renovate's own automerge is off in the shared preset, so this
 # workflow is the single place that decides, and the one that honors the freeze.
 #
-# Renovate pull requests: merged on their own when every update is a patch (label update-patch) or
+# Renovate pull requests: only an event whose sender is renovate[bot] runs the job, and only a
+# label that Renovate itself added counts (a person with triage rights can add any label). Merged
+# on their own when every update is a patch (label update-patch) or
 # the pull request is a security fix (label security), and it touches nothing under
 # .github/workflows or .github/actions. Never merged on their own, left for the steward: minor
 # updates (labels update-minor, the weekly pass), major updates, digest, pin and other update
 # types (label update-other), and a security fix that is a major update. The preset
 # (kubemoot/.github default.json) puts these labels on every Renovate pull request, in one call,
-# so the decision reads the labels fresh from the pull request.
+# so the decision reads the labels fresh from the pull request and checks who added each.
 #
 # Dependabot pull requests (security updates): merged on their own when every updated dependency
 # is semver-patch or semver-minor and the ecosystem is gomod, npm, gradle or pip. Never merged on
@@ -88,8 +90,14 @@ jobs:
         run: gh pr merge --auto --rebase "${PR_URL}"
 
   renovate-auto-merge:
-    # Only a Renovate pull request (a maintainer's re-run still merges), and only a branch of this repository (never a fork).
-    if: github.event.pull_request.user.login == 'renovate[bot]' && github.event.pull_request.head.repo.full_name == github.repository
+    # Only a Renovate pull request, only an event Renovate itself caused (a label a person adds
+    # fires a labeled event with that person as sender, and is refused), and only a branch of this
+    # repository (never a fork). A maintainer's re-run keeps the original sender, so it still merges.
+    if: >-
+      github.event.pull_request.user.login == 'renovate[bot]'
+      && github.event.pull_request.user.type == 'Bot'
+      && github.event.sender.login == 'renovate[bot]'
+      && github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-latest
     timeout-minutes: 10
     permissions:
@@ -113,10 +121,33 @@ jobs:
             echo "EOF_FILES"
           } >> "${GITHUB_OUTPUT}"
 
+      - name: Keep the labels Renovate wrote
+        id: trust
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          LABELS: ${{ steps.read.outputs.labels }}
+        run: |
+          set -euo pipefail
+          # Anyone with triage rights can add a label, so a label counts only when the last
+          # labeled or unlabeled event for it was Renovate adding it. A person's label, and a
+          # label a person re-added after Renovate removed it, are dropped.
+          events="${EVENTS:-}"
+          if [ -z "${events}" ]; then
+            events="$(gh api "repos/${REPO}/issues/${PR_NUMBER}/events" --paginate --jq '[.[] | select(.event == "labeled" or .event == "unlabeled") | {event, label: .label.name, actor: .actor.login}]' | jq -sc 'add // []')"
+          fi
+          trusted="$(printf '%s' "${LABELS:-}" | jq -c --argjson ev "${events}" '
+            if type == "array" and ($ev | type) == "array"
+            then [.[] as $l | select(([$ev[] | select(.label == $l)] | last | (.event == "labeled" and .actor == "renovate[bot]")) // false) | $l]
+            else [] end' 2> /dev/null || echo '[]')"
+          echo "labels=${trusted}" >> "${GITHUB_OUTPUT}"
+          echo "Labels Renovate wrote: ${trusted}"
+
       - name: Decide
         id: decide
         env:
-          LABELS: ${{ steps.read.outputs.labels }}
+          LABELS: ${{ steps.trust.outputs.labels }}
           FILES: ${{ steps.read.outputs.files }}
           SITTING: ${{ vars.RELEASE_SITTING }}
         run: |
@@ -151,4 +182,6 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           PR_URL: ${{ github.event.pull_request.html_url }}
-        run: gh pr merge --auto --rebase "${PR_URL}"
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        # Pinned to the head that was decided on: a later push makes the merge fail instead of landing unreviewed code.
+        run: gh pr merge --auto --rebase --match-head-commit "${HEAD_SHA}" "${PR_URL}"
