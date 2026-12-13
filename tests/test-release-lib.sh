@@ -501,6 +501,53 @@ git reset -q --hard "$bot"
 
 check "notes limited to a path" "" "$(rl_release_notes v0.1.0 "$c4" some/path)"
 
+# The notes rule: internal commits are left out, a trailer keeps one, highlights lead.
+commit_keep() { git commit -q --allow-empty -m "$1" -m "" -m "Release-Notes: keep"; git rev-parse HEAD; }
+n0=$(git rev-parse HEAD)
+for subject in "test: cover the parser" "ci: pin an action" "build: bump the toolchain" "chore: tidy the repo" \
+  "style: format the sources" "refactor: split the module" "fix(lint): satisfy the linter" "fix: resolve SonarQube findings" \
+  "fix: address review findings" "fix(review): rename a variable" "feat(sonar): split a method" "fix(staging): wait for the cluster"; do
+  commit "$subject" >/dev/null
+done
+check "notes leave out internal commits" "" "$(rl_release_notes "$n0" HEAD)"
+commit "feat: add a dashboard tab" >/dev/null
+commit "fix: keep the selection on reload" >/dev/null
+commit "feat!: rename the field" >/dev/null
+kept="$(rl_release_notes "$n0" HEAD)"
+check "notes keep a feature" "1" "$(grep -c '^- Add a dashboard tab (' <<<"$kept")"
+check "notes keep a fix" "1" "$(grep -c '^- Keep the selection on reload (' <<<"$kept")"
+check "notes keep a breaking change" "1" "$(grep -c '^- Rename the field (' <<<"$kept")"
+check "notes show no internal commit beside user-facing ones" "0" "$(grep -ciE 'linter|sonar|review|parser|toolchain' <<<"$kept" || true)"
+n1=$(git rev-parse HEAD)
+commit_keep "test: cover the upgrade path users run" >/dev/null
+commit_keep "fix(ci): the published image runs again" >/dev/null
+commit_keep "feat(review): suggest a reviewer" >/dev/null
+commit "fix(test): a flaky wait" >/dev/null
+exc="$(rl_release_notes "$n1" HEAD)"
+check "trailer keeps a test commit under Fixed" "1" "$(grep -A3 '^### Fixed' <<<"$exc" | grep -c '^- Cover the upgrade path users run (')"
+check "trailer keeps a scoped fix" "1" "$(grep -c '^- The published image runs again (' <<<"$exc")"
+check "trailer keeps a feature under New" "1" "$(grep -A2 '^### New' <<<"$exc" | grep -c '^- Suggest a reviewer (')"
+check "an untagged internal commit stays out beside a kept one" "0" "$(grep -c 'flaky wait' <<<"$exc" || true)"
+
+hl="$(mktemp)"
+printf '<!-- release: 9.9 -->\nThis release adds a tab.\n\n### New\n\n- A dashboard tab.\n\n### Faster\n\n- Reloads.\n' > "$hl"
+hdoc="$(RL_HIGHLIGHTS_FILE="$hl" GITHUB_REPOSITORY=acme/thing rl_notes_document "$n0" "$n1" v9.9.1)"
+check "highlights come first" "This release adds a tab." "$(head -1 <<<"$hdoc")"
+check "highlights drop the marker line" "0" "$(grep -c 'release: 9.9' <<<"$hdoc" || true)"
+check "highlights precede the list" "1" "$(awk '/^- A dashboard tab\./{h=NR} /^## Changes since/{c=NR} END{print (h && c && h < c) ? 1 : 0}' <<<"$hdoc")"
+check "highlights are followed by the filtered list" "1" "$(grep -c '^- Add a dashboard tab (' <<<"$hdoc")"
+check "highlights end with the compare link" "1" "$(tail -1 <<<"$hdoc" | grep -c '^All commits: ')"
+check "no highlights file leaves the notes as the list" "## Changes since ${n0}" "$(RL_HIGHLIGHTS_FILE="${hl}.absent" rl_notes_document "$n0" "$n1" v9.9.1 | head -1)"
+check "unset highlights file leaves the notes as the list" "## Changes since ${n0}" "$(rl_notes_document "$n0" "$n1" v9.9.1 | head -1)"
+check "highlights of another release are left out" "## Changes since ${n0}" "$(RL_HIGHLIGHTS_FILE="$hl" rl_notes_document "$n0" "$n1" v9.10.0 2>/dev/null | head -1)"
+check "highlights match a prefixed final tag" "This release adds a tab." "$(RL_HIGHLIGHTS_FILE="$hl" rl_notes_document "$n0" "$n1" crew-v9.9.0 | head -1)"
+printf '### Added\n\n- Something.\n' > "$hl"
+check_status "highlights with an unknown heading fail" 1 env RL_HIGHLIGHTS_FILE="$hl" bash -c "source '${lib}'; rl_notes_document '' HEAD v1.0.0"
+: > "$hl"
+check "an empty highlights file is ignored" "## Changes" "$(RL_HIGHLIGHTS_FILE="$hl" rl_notes_document "" "$n1" v9.9.1 | head -1)"
+rm -f "$hl"
+git reset -q --hard "$bot"
+
 # Promotion bookkeeping.
 rl_make_tag v0.3.0 v0.2.0-rc.9
 check "make_tag plans" "v0.3.0" "${RL_NEW_TAGS[*]}"
