@@ -1,0 +1,45 @@
+# Weekly dependency roll-up for the kubemoot organization: open Dependabot security alerts by
+# repository, severity, package and age, plus each repository's Renovate Dependency Dashboard,
+# as the job summary. Fails when a high or critical alert is open more than 7 days, and when any
+# repository's alerts cannot be read (a missing permission included, never passed as clean).
+#
+# The alerts need a credential GITHUB_TOKEN does not have: this job mints a short-lived
+# installation token from the kubemoot-release-bot GitHub App, asking only for
+# vulnerability-alerts: read (plus the metadata every token carries). The App needs the
+# repository permission "Dependabot alerts: read" granted and approved for the organization; until
+# then the alerts API answers 403 and this run fails naming that permission. Covers the kubemoot
+# organization only. Monday 12:00 UTC, after Renovate's window (before 6am US Eastern).
+name: Dependency Roll-up
+
+on:
+  schedule:
+    - cron: "0 12 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  rollup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Check out the roll-up script
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Mint a token that reads Dependabot alerts
+        id: token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # v3.4.0
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: kubemoot
+          permission-vulnerability-alerts: read
+
+      - name: Roll up the alerts
+        env:
+          GH_TOKEN: ${{ steps.token.outputs.token }}
+          OWNER: kubemoot
+        run: bash .github/scripts/dependency-rollup.sh
