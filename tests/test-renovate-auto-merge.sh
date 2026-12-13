@@ -92,7 +92,9 @@ grep -qF "github.event.pull_request.user.login == 'renovate[bot]'" <<< "${job_if
 grep -qF "github.event.sender.login == 'renovate[bot]'" <<< "${job_if}" || fail "the job does not require Renovate as the event sender"
 grep -qF "github.event.pull_request.user.type == 'Bot'" <<< "${job_if}" || fail "the job does not require a bot author"
 merge_env="$(yq -r "${job}.steps[] | select(.name == \"Enable auto-merge\") | .env.HEAD_SHA" "${wf}")"
+# shellcheck disable=SC2016 # workflow expressions, not shell variables
 [ "${merge_env}" = '${{ github.event.pull_request.head.sha }}' ] || fail "the merge does not read the decided head sha"
+# shellcheck disable=SC2016 # workflow expressions, not shell variables
 grep -qF -- '--match-head-commit "${HEAD_SHA}"' <<< "${step_run}" || fail "the merge is not pinned to the decided head commit"
 grep -qF "head.repo.full_name == github.repository" <<< "${job_if}" || fail "the job does not require a same-repository branch"
 sitting="$(yq -r "${job}.steps[] | select(.id == \"decide\") | .env.SITTING" "${wf}")"
