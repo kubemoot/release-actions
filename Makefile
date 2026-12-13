@@ -1,6 +1,6 @@
 # The one local command for this repository: what CI's short gate (ci.yaml) runs, so the two
 # cannot drift. CI calls `make verify`; the pre-push hook (.pre-commit-config.yaml) calls it too.
-SHELLCHECK_FILES := release-lib.sh record-status/*.sh check-shipped-urls/*.sh check-no-release-token.sh build-image/*.sh tests/*.sh .github/scripts/*.sh
+SHELLCHECK_FILES := release-lib.sh record-status/*.sh require-release-evidence/*.sh public-safety/*.sh check-shipped-urls/*.sh check-no-release-token.sh build-image/*.sh tests/*.sh .github/scripts/*.sh
 
 .PHONY: verify
 verify: ## Lint (shellcheck) and run every test script
@@ -10,6 +10,8 @@ verify: ## Lint (shellcheck) and run every test script
 	shellcheck -x $(SHELLCHECK_FILES)
 	bash tests/test-release-lib.sh
 	bash tests/test-record-status.sh
+	bash tests/test-require-release-evidence.sh
+	bash tests/test-public-safety.sh
 	bash tests/test-collect-urls.sh
 	bash tests/test-all-checks-gate.sh
 	bash tests/test-dependabot-auto-merge.sh

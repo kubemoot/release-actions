@@ -1,0 +1,52 @@
+name: Public safety
+description: >-
+  Fails when a tracked file of a public repository holds a name that belongs to one install
+  or a secret, and when gitleaks finds a secret anywhere in the git history. Check the
+  repository out with fetch-depth 0 first. The allowlist is .public-safety-allow at the
+  repository root (PATH|PATTERN|REASON lines). Read-only; no token.
+
+inputs:
+  patterns:
+    description: Space-separated pattern names (default the name and secret patterns, see public-safety.sh)
+    required: false
+    default: ''
+  private-addresses:
+    description: 'true also fails on private network addresses (192.168/16, 10/8, 172.16/12)'
+    required: false
+    default: 'false'
+  gitleaks-version:
+    description: The gitleaks release to install
+    required: false
+    default: '8.30.1'
+  gitleaks-sha256:
+    description: The sha256 of that release's linux x64 archive
+    required: false
+    default: '551f6fc83ea457d62a0d98237cbad105af8d557003051f41f3e7ca7b3f2470eb'
+
+runs:
+  using: composite
+  steps:
+    - name: Install gitleaks
+      shell: bash
+      env:
+        VERSION: ${{ inputs.gitleaks-version }}
+        SHA256: ${{ inputs.gitleaks-sha256 }}
+        BIN_DIR: ${{ runner.temp }}/public-safety-bin
+      run: |
+        set -euo pipefail
+        mkdir -p "${BIN_DIR}"
+        archive="${BIN_DIR}/gitleaks.tar.gz"
+        curl -fsSL --retry 3 --retry-all-errors -o "${archive}" \
+          "https://github.com/gitleaks/gitleaks/releases/download/v${VERSION}/gitleaks_${VERSION}_linux_x64.tar.gz"
+        echo "${SHA256}  ${archive}" | sha256sum -c -
+        tar -xzf "${archive}" -C "${BIN_DIR}" gitleaks
+        echo "GITLEAKS_BIN=${BIN_DIR}/gitleaks" >> "${GITHUB_ENV}"
+
+    - name: Scan the tracked files and the history
+      shell: bash
+      env:
+        ROOT: ${{ github.workspace }}
+        PATTERNS: ${{ inputs.patterns }}
+        PRIVATE_ADDRESSES: ${{ inputs.private-addresses }}
+        SCRIPT: ${{ github.action_path }}/public-safety.sh
+      run: bash "${SCRIPT}"
