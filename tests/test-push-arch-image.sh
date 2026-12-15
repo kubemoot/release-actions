@@ -172,6 +172,11 @@ check "a malformed sha256 is refused" fails "$(PUSH_SUM=abc fails run_push --sha
 check "a call with no sha256 is refused" fails "$(CRANE="${work}/crane" fails bash "${here}/push-arch-image.sh" --sha "$sha" --ref refs/heads/main "${work}/arm.tar" "$repo")"
 check "a rerun succeeds" ok "$(run_push --sha "$sha" --ref refs/heads/main "${work}/arm.tar" "$repo" >/dev/null && echo ok)"
 
+# With CRANE unset the script runs the crane on PATH (a wrapper that called its own name recursed until bash segfaulted).
+fresh_registry
+mkdir -p "${work}/pathbin"; ln -sf "${work}/crane" "${work}/pathbin/crane"
+check "with CRANE unset the crane on PATH is run" ok "$(env -u CRANE PATH="${work}/pathbin:${PATH}" bash "${here}/push-arch-image.sh" --archive-sha256 "$(sha256sum "${work}/arm.tar" | cut -d' ' -f1)" --sha "$sha" --ref refs/heads/main "${work}/arm.tar" "$repo" >/dev/null 2>&1 && echo ok)"
+
 if [ "$failures" -gt 0 ]; then
   echo "${failures} test(s) failed"
   exit 1
