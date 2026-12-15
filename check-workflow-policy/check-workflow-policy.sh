@@ -10,8 +10,8 @@
 # the files named action.yml or action.yaml.
 #
 # Usage: check-workflow-policy.sh [dir ...]   (default: .github)
-# Tested by test-check-workflow-policy.sh. Each repository holds a copy of this script; the
-# canonical one is kubemoot/release-actions check-workflow-policy.sh.
+# Tested by tests/test-check-workflow-policy.sh. Repositories call the composite action
+# kubemoot/release-actions/check-workflow-policy pinned by commit sha, and never copy this script.
 set -euo pipefail
 
 dirs=("$@")
