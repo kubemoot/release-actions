@@ -26,5 +26,6 @@ verify: ## Lint (shellcheck) and run every test script
 	bash tests/test-install-pack.sh
 	bash tests/test-install-crane.sh
 	bash tests/test-check-branch-pins.sh
+	CHECK_BRANCH_PINS=strict bash check-branch-pins.sh .github/workflows/*.y*ml */action.y*ml
 	bash check-arm64-workflows.sh
 	bash tests/test-check-arm64-workflows.sh
