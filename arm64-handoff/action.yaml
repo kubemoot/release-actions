@@ -1,0 +1,40 @@
+# The end of a hosted arm64 build: hashes the image archive and uploads it as a workflow artifact
+# for the in-cluster index job. The sha256 is an output; the index job verifies the archive it
+# downloads against it before anything is pushed (push-arch-image.sh --archive-sha256).
+name: Hand over the arm64 image
+description: Upload the arm64 image archive and output its sha256
+
+inputs:
+  name:
+    description: 'The image name; the artifact is <name>-arm64-image'
+    required: true
+  archive:
+    description: 'The image.tar written by build-image-arm64.sh'
+    required: true
+
+outputs:
+  sha256:
+    description: The sha256 of the archive
+    value: ${{ steps.hash.outputs.sha256 }}
+
+runs:
+  using: composite
+  steps:
+    - name: Hash the archive
+      id: hash
+      shell: bash
+      env:
+        ARCHIVE: ${{ inputs.archive }}
+      run: |
+        [ -f "${ARCHIVE}" ] || { echo "::error::no archive at ${ARCHIVE}"; exit 1; }
+        sum="$(sha256sum "${ARCHIVE}" | cut -d' ' -f1)"
+        echo "sha256=${sum}" >> "$GITHUB_OUTPUT"
+        echo "arm64 image archive sha256 ${sum}"
+
+    - name: Keep the arm64 image for the index
+      uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.name }}-arm64-image
+        path: ${{ inputs.archive }}
+        if-no-files-found: error
+        retention-days: 1

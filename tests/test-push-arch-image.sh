@@ -104,7 +104,12 @@ fresh_registry() {
   printf '{"os":"linux","architecture":"%s"}\n' "$arch" > "${FAKE_REG}/${k}.config"
   echo "sha256:amd64half" > "${FAKE_REG}/${k}.digest"
 }
-run_push() { CRANE="${work}/crane" bash "${here}/push-arch-image.sh" "$@"; }
+# run_push ARGS...: the archive's own sha256 is passed, as the build job reports it (the last argument that is a file).
+run_push() {
+  local a sum=0000000000000000000000000000000000000000000000000000000000000000
+  for a in "$@"; do [ ! -f "$a" ] || sum="$(sha256sum "$a" | cut -d' ' -f1)"; done
+  CRANE="${work}/crane" bash "${here}/push-arch-image.sh" --archive-sha256 "${PUSH_SUM:-$sum}" "$@"
+}
 key() { printf '%s' "$1" | tr '/:@' '___'; }
 exists() { [ -f "${FAKE_REG}/$(key "$1").digest" ] && echo yes || echo no; }
 fails() { if "$@" >/dev/null 2>&1; then echo succeeds; else echo fails; fi; }
@@ -159,6 +164,12 @@ check "a refused call touched nothing" no "$(exists "${repo}:${sha}-arm64")"
 # A rerun after success is safe: same tags, still a complete index.
 fresh_registry
 run_push --sha "$sha" --ref refs/heads/main "${work}/arm.tar" "$repo" >/dev/null
+# The handoff check: the archive is hashed before the registry is read.
+: > "${work}/crane.log"
+check "an archive that changed after the build job hashed it is refused" fails "$(PUSH_SUM=1111111111111111111111111111111111111111111111111111111111111111 fails run_push --sha "$sha" --ref refs/heads/main "${work}/arm.tar" "$repo")"
+check "the refusal names the mismatch" "1" "$(PUSH_SUM=1111111111111111111111111111111111111111111111111111111111111111 run_push --sha "$sha" --ref refs/heads/main "${work}/arm.tar" "$repo" 2>&1 | grep -c 'changed in transit' || true)"
+check "a malformed sha256 is refused" fails "$(PUSH_SUM=abc fails run_push --sha "$sha" --ref refs/heads/main "${work}/arm.tar" "$repo")"
+check "a call with no sha256 is refused" fails "$(CRANE="${work}/crane" fails bash "${here}/push-arch-image.sh" --sha "$sha" --ref refs/heads/main "${work}/arm.tar" "$repo")"
 check "a rerun succeeds" ok "$(run_push --sha "$sha" --ref refs/heads/main "${work}/arm.tar" "$repo" >/dev/null && echo ok)"
 
 if [ "$failures" -gt 0 ]; then
