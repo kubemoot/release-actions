@@ -1,0 +1,64 @@
+# The in-cluster half of a multi-arch image: downloads the arm64 image the hosted job built, checks
+# its sha256 against the one that job reported, pushes it to Harbor, writes the index of both halves
+# and only then points :<sha> and :latest at it. Runs on the homelab runner, which holds the Harbor
+# credentials and reaches Harbor in-cluster; a hosted runner never does, and Cloudflare is never on
+# the path. It waits for the caller's amd64 build and the arm64 build, so a failed arm64 build fails
+# the component's release: there is no amd64-only fallback.
+#
+#   index:
+#     needs: [build-image, build-image-arm64]
+#     if: github.ref == 'refs/heads/main'
+#     uses: kubemoot/release-actions/.github/workflows/index-arm64-image.yaml@<sha> # vX.Y.Z
+#     with:
+#       name: mcp-bridge
+#       sha256: ${{ needs.build-image-arm64.outputs.sha256 }}
+#     secrets: inherit
+#
+# The registry is the caller's vars.REGISTRY; the credentials are the caller's HARBOR_USERNAME and
+# HARBOR_PASSWORD secrets.
+name: Index arm64 image
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: 'The image name; the repository is kubemoot/<name> unless repository is given.'
+        required: true
+        type: string
+      repository:
+        description: 'The image repository without the registry; empty: kubemoot/<name>.'
+        required: false
+        default: ''
+        type: string
+      sha256:
+        description: 'The sha256 of the image archive, from the build workflow.'
+        required: true
+        type: string
+    secrets:
+      HARBOR_USERNAME:
+        required: true
+      HARBOR_PASSWORD:
+        required: true
+
+permissions:
+  contents: read
+
+jobs:
+  index:
+    name: ${{ inputs.name }}-index
+    if: github.ref == 'refs/heads/main'
+    runs-on: homelab-runners
+    timeout-minutes: 15
+    permissions:
+      contents: read
+
+    steps:
+      - name: Push the arm64 half and write the index
+        uses: kubemoot/release-actions/push-arm64-image@b073e3bd96cd0b69164ccc646b223f75d2998faa # release-actions agent/arm64
+        with:
+          artifact: ${{ inputs.name }}-arm64-image
+          sha256: ${{ inputs.sha256 }}
+          repository: ${{ inputs.repository || format('kubemoot/{0}', inputs.name) }}
+          registry: ${{ vars.REGISTRY }}
+          username: ${{ secrets.HARBOR_USERNAME }}
+          password: ${{ secrets.HARBOR_PASSWORD }}
