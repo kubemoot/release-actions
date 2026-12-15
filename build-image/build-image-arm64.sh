@@ -46,6 +46,22 @@ require_arm64_host() {
   esac
 }
 
+# resolve_buildpacks BUILDER BUILDPACKS: each id in BUILDPACKS (one per line) as id@version, the
+# newest version of it the builder holds, as the amd64 build picks it (build-image-buildpacks.sh).
+# A builder can hold several versions of one buildpack, and pack refuses a bare id then.
+resolve_buildpacks() {
+  local builder="$1" ids="$2" inspect id version
+  [ -n "$ids" ] || return 0
+  inspect="$("${PACK:-pack}" builder inspect "$builder" --output json)" || die "could not inspect ${builder}"
+  while IFS= read -r id; do
+    [ -n "$id" ] || continue
+    version="$(jq -r --arg id "$id" '(.remote_info // .local_info // {}).buildpacks // []
+      | map(select(.id == $id) | .version) | .[]' <<<"$inspect" | sort -V | tail -n 1)"
+    [ -n "$version" ] || die "the builder has no version of buildpack ${id}"
+    printf '%s@%s\n' "$id" "$version"
+  done <<<"$ids"
+}
+
 # pack_args LOCAL_IMAGE CONTEXT BUILDER RUN_IMAGE BUILD_ENV BUILDPACKS: the `pack build`
 # arguments as a JSON array; BUILD_ENV and BUILDPACKS hold one entry per line.
 pack_args() {
@@ -118,6 +134,7 @@ main() {
     images_file="${IMAGES_FILE:-${here}/buildpacks/images.yaml}"
     builder="$(pinned_image "$images_file" "$builder_name")" || exit 2
     run_image="$(pinned_image "$images_file" "$run_name")" || exit 2
+    buildpacks="$(resolve_buildpacks "$builder" "$buildpacks")" || exit 2
     args="$(pack_args "$local_image" "$context" "$builder" "$run_image" "$build_env" "$buildpacks")"
     echo "Building for linux/arm64 with ${builder} on ${run_image}"
     mapfile -t cmd < <(jq -r '.[]' <<<"$args")
