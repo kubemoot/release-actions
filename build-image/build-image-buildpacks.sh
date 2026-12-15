@@ -28,10 +28,13 @@
 #                          given, these form the only detect group instead of the builder's
 #                          own order, e.g. paketo-buildpacks/procfile for a packaged binary.
 #                          The pod takes each one's version from the builder.
+#   --single-arch          the image is amd64 only: push :<sha> and :latest, no -amd64 suffix
 #
-# Tags (see image_plan in build-image-lib.sh): main pushes :<sha>, which the release
-# retags, and :latest. Any other ref pushes only :branch-<sha>. Each ref keeps its own
-# build cache image, <repository>-buildcache:<ref>.
+# Tags (see image_plan in build-image-lib.sh): main pushes :<sha>-amd64 and :latest-amd64,
+# the amd64 half of a multi-arch image; push-arch-image.sh writes :<sha> and :latest as the
+# index of both halves, and the release retags :<sha>. --single-arch pushes :<sha> and :latest
+# directly, for an image that stays amd64 only. Any other ref pushes only :branch-<sha>.
+# Each ref keeps its own build cache image, <repository>-buildcache:<ref>.
 # BUILD_NO_CACHE=1 builds without the cache image and without the previous image, so a
 # cache the registry cannot serve does not block the build (the caller sets it on a last
 # attempt, see kubemoot's retry-lost-build-pod.sh).
@@ -76,17 +79,6 @@ exec /cnb/lifecycle/creator "$@"'
 # cache_wanted: true unless BUILD_NO_CACHE=1 asks for a build without the cache image.
 cache_wanted() {
   [ "${BUILD_NO_CACHE:-}" != 1 ]
-}
-
-# valid_env KEY=VALUE: true when KEY can be a /platform/env file name and a variable
-# name, and the whole pair is one line (BUILD_ENV carries one pair per line).
-valid_env() {
-  [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]] && [[ "$1" != *$'\n'* ]]
-}
-
-# valid_buildpack_id ID: true when ID is a buildpack id (letters, digits, . _ - and /).
-valid_buildpack_id() {
-  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]
 }
 
 # creator_args REGISTRY RUN_IMAGE CACHE_IMAGE PREVIOUS_IMAGE IMAGE [EXTRA_IMAGE...]:
@@ -154,7 +146,7 @@ pod_overrides() {
 
 main() {
   local pod="" sha="" ref="" builder_name="builder-java-tiny" run_name="run-tiny" build_env=""
-  local buildpacks=()
+  local buildpacks=() suffix="-amd64"
   while [ $# -gt 0 ]; do
     case "$1" in
       --pod) pod="${2:?--pod needs a value}"; shift 2 ;;
@@ -168,6 +160,7 @@ main() {
       --buildpack)
         valid_buildpack_id "${2:-}" || die "--buildpack needs a buildpack id, got: ${2:-}"
         buildpacks+=("$2"); shift 2 ;;
+      --single-arch) suffix=""; shift ;;
       --) shift; break ;;
       -*) die "unknown option: $1" ;;
       *) break ;;
@@ -183,7 +176,7 @@ main() {
 
   local plan cache="" previous="" line
   local images=()
-  plan="$(image_plan "$repo" "$sha" "$ref")" || exit 2
+  plan="$(image_plan "$repo" "$sha" "$ref" "$suffix")" || exit 2
   while IFS= read -r line; do
     case "$line" in
       "cache "*) cache="${line#cache }" ;;

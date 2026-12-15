@@ -9,7 +9,7 @@ The release pipeline pieces that every Kubemoot repository shares, kept in one p
 | `release-candidate-version/` | Composite action: computes the next release candidate `X.Y.Z-rc.N` for a tag prefix from the conventional commits since the last final `<prefix>X.Y.Z` tag, and decides whether to build it |
 | `setup/` | Composite action: exports `RELEASE_LIB` for a job that does not compute a version (Publish Release, script tests), and `BUILD_IMAGE_DIR` |
 | `release-lib.sh` | Bash helpers for release candidates, publishing releases, and release signing (`rl_*` functions), sourced by both actions and by the repositories' release scripts |
-| `build-image/` | Scripts that build an image in the cluster and push it to the registry: `build-image-buildpacks.sh` (Paketo buildpacks), `build-image-buildah.sh` (a Dockerfile with Buildah), the shared `build-image-lib.sh`, and the builder, run and Buildah images pinned by tag and digest in `buildpacks/images.yaml` and `buildah/images.yaml` |
+| `build-image/` | Scripts that build an image in the cluster and push it to the registry: `build-image-buildpacks.sh` (Paketo buildpacks), `build-image-buildah.sh` (a Dockerfile with Buildah), `build-image-arm64.sh` and `push-arch-image.sh` (the arm64 half and the multi-arch index), `install-pack.sh`, the shared `build-image-lib.sh`, and the builder, run and Buildah images pinned by tag and digest in `buildpacks/images.yaml` and `buildah/images.yaml` |
 | `record-status/` | Composite action: sets the `release/dry-run` commit status on each candidate commit a Publish Release dry run covers (success when every job of the run passed or was skipped, failure otherwise, the run URL as target_url); a last job that `needs` every dry-run job calls it with `statuses: write` on that job only |
 | `require-release-evidence/` | Composite action, the read-only gate of Publish Release: refuses unless the commit about to be published carries a success status for `staging`, `release/dry-run` and `release/walkthrough` (and any context a caller adds, such as `release/rehearsal`). It reads one commit-status document, records nothing and runs nothing; a dry run only reports. Call it with `statuses: read` before the publish steps |
 | `public-safety/` | Composite action: fails when a tracked file holds a name that belongs to one install or a secret, and when gitleaks (pinned version and sha256) finds a secret in the history. Allowlist: `.public-safety-allow` (`PATH\|PATTERN\|REASON`). Called from a repository's Staging workflow; checkout with `fetch-depth: 0` first |
@@ -154,10 +154,32 @@ builds an image in a short-lived pod and pushes it to the registry:
   namespaces and install the Localhost seccomp profile `SECCOMP_PROFILE`. `--file`,
   `--label` and `--extra-tag` (main only) are its options.
 
-Both push `:<sha>` and `:latest` from `refs/heads/main` and only `:branch-<sha>` from any
-other ref, so a branch build never moves a tag main uses. The push credentials are the
+Both push `:<sha>-amd64` and `:latest-amd64` from `refs/heads/main` (the amd64 half of a
+multi-arch image) and only `:branch-<sha>` from any other ref, so a branch build never
+moves a tag main uses. `--single-arch` pushes `:<sha>` and `:latest` directly, for an image
+that stays amd64 only. The push credentials are the
 docker config secret `PUSH_SECRET` (default `harbor-push`) in `NAMESPACE` (default
 `arc-runners`). The header of each script lists all of its options and variables.
+
+### The arm64 half
+
+The in-cluster builders and runners are amd64, so the arm64 half is built on a GitHub-hosted
+arm64 runner (`ubuntu-24.04-arm`, free for public repositories) and handed to the in-cluster
+runner as a workflow artifact. Harbor never receives a push from outside and Cloudflare is
+never on the path; the hosted job holds no registry credential and no secret.
+
+- `install-pack.sh` installs the pinned arm64 `pack`, checked against its sha256.
+- `build-image-arm64.sh` runs on the hosted runner (it refuses any other architecture) with
+  the same `--builder`, `--run-image`, `--buildpack` and `--env` as
+  `build-image-buildpacks.sh`, reads the same `buildpacks/images.yaml`, runs
+  `pack build --platform linux/arm64` against the local Docker daemon, and writes
+  `OUTPUT_DIR/image.tar`, a `docker save` archive of the one arm64 image, which it checks is
+  linux/arm64. `--dockerfile` builds a Dockerfile with `docker build` instead.
+- `push-arch-image.sh` runs on the in-cluster runner after the amd64 build. It checks that
+  the archive is arm64 and that `<repository>:<sha>-amd64` exists and is amd64, pushes the
+  archive to `:<sha>-arm64`, writes the index of the two halves by digest, checks that it
+  lists exactly linux/amd64 and linux/arm64, and only then points `:<sha>` and `:latest` at
+  it. A missing or mislabeled half fails the build: there is no amd64-only fallback.
 
 ## Signing
 
@@ -221,6 +243,9 @@ except that on 0.x it bumps the minor until a maintainer runs the Release workfl
 bash tests/test-release-lib.sh
 bash tests/test-build-image-buildpacks.sh
 bash tests/test-build-image-buildah.sh
+bash tests/test-build-image-arm64.sh
+bash tests/test-push-arch-image.sh
+bash tests/test-install-pack.sh
 ```
 
 CI runs them, plus shellcheck and both actions, on every pull request and push.

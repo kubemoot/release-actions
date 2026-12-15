@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Shared parts of the in-cluster image builds (build-image-buildpacks.sh and
-# build-image-buildah.sh): the digest pins, the tag plan per git ref, the registry
+# Shared parts of the image builds (build-image-buildpacks.sh, build-image-buildah.sh,
+# build-image-arm64.sh and push-arch-image.sh): the digest pins, the tag plan per git ref, the registry
 # parts of the build pod, and starting the pod with the build context on stdin.
 #
 # Sourced, never run. The sourcing script sets BUILD_IMAGE_TOOL to its own name for the
@@ -23,21 +23,61 @@ pinned_image() {
   esac
 }
 
-# image_plan REPOSITORY SHA REF: the image references to push, one per line, then a line
-# "cache <ref>" and, on main, a line "previous <ref>". Main pushes :<sha>, which the
-# release retags, and :latest. Any other ref pushes only :branch-<sha>, so it never moves
-# a tag main uses. Each ref keeps its own build cache image, <repository>-buildcache:<ref>.
+# image_plan REPOSITORY SHA REF [ARCH_SUFFIX]: the image references to push, one per line,
+# then a line "cache <ref>" and, on main, a line "previous <ref>". Main pushes
+# :<sha><ARCH_SUFFIX> and :latest<ARCH_SUFFIX>; ARCH_SUFFIX defaults to -amd64, because the
+# multi-arch index step (push-arch-image.sh) alone writes :<sha> and :latest, so no tag a
+# release or Flux reads ever names a single-architecture image. An empty ARCH_SUFFIX is for
+# an image that stays amd64 only and is pushed to :<sha> and :latest directly. Any other ref
+# pushes only :branch-<sha>, which is never an index and never moves a tag main uses. Each
+# ref keeps its own build cache image, <repository>-buildcache:<ref>.
 image_plan() {
-  local repo="$1" sha="$2" ref="$3"
+  local repo="$1" sha="$2" ref="$3" suffix="${4--amd64}"
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "--sha needs a full commit SHA, got: ${sha}"
+  [[ "$suffix" =~ ^(-[a-z0-9]+)?$ ]] || die "the architecture tag suffix must be empty or like -amd64, got: ${suffix}"
   if [ "$ref" = "refs/heads/main" ]; then
-    printf '%s\n' "${repo}:${sha}" "${repo}:latest" "cache ${repo}-buildcache:main" "previous ${repo}:latest"
+    printf '%s\n' "${repo}:${sha}${suffix}" "${repo}:latest${suffix}" "cache ${repo}-buildcache:main" "previous ${repo}:latest${suffix}"
     return
   fi
   # A tag holds at most 128 characters from [A-Za-z0-9_.-].
   local name="${ref#refs/heads/}"
   name="${name//[^A-Za-z0-9_.-]/-}"
   printf '%s\n' "${repo}:branch-${sha}" "cache ${repo}-buildcache:branch-${name:0:120}"
+}
+
+# valid_env KEY=VALUE: true when KEY can be a /platform/env file name and a variable
+# name, and the whole pair is one line (BUILD_ENV carries one pair per line).
+valid_env() {
+  [[ "$1" =~ ^[A-Z_][A-Z0-9_]*= ]] && [[ "$1" != *$'\n'* ]]
+}
+
+# valid_buildpack_id ID: true when ID is a buildpack id (letters, digits, . _ - and /).
+valid_buildpack_id() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*$ ]]
+}
+
+# valid_label KEY=VALUE: true when KEY is a label key (letters, digits, . _ - /) and the
+# whole pair is one line.
+valid_label() {
+  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*= ]] && [[ "$1" != *$'\n'* ]]
+}
+
+# valid_dockerfile PATH: true when PATH is a relative path that stays in the context.
+valid_dockerfile() {
+  [[ -n "$1" && "$1" != /* && "/$1/" != */../* && "$1" != *$'\n'* ]]
+}
+
+# archive_platform ARCHIVE: the "os/architecture" of the one image in a `docker save`
+# archive, read from its manifest.json and the image config that names; fails (exit 2)
+# unless the archive holds exactly one image. Sourcing scripts need jq and tar.
+archive_platform() {
+  local archive="$1" manifest config
+  [ -f "$archive" ] || die "image archive not found: ${archive}"
+  manifest="$(tar -xOf "$archive" manifest.json 2>/dev/null)" || die "${archive} has no manifest.json: not a docker save archive"
+  [ "$(jq 'length' <<<"$manifest" 2>/dev/null)" = 1 ] || die "${archive} must hold exactly one image"
+  config="$(jq -r '.[0].Config' <<<"$manifest")"
+  tar -xOf "$archive" "$config" 2>/dev/null | jq -er '"\(.os)/\(.architecture)"' \
+    || die "${archive}: cannot read the image config ${config}"
 }
 
 # The jq helper both pod specs use: scratch(name), an emptyDir volume.
