@@ -158,7 +158,7 @@ jobs:
           python-version: ${{ inputs.python-version }}
 
       - name: Set up the arm64 build tools
-        uses: kubemoot/release-actions/arm64-tools@cc0426046bff6c750b8c909559e6f6847d46deee # release-actions main (kubemoot/release-actions#44)
+        uses: kubemoot/release-actions/arm64-tools@58cf97cbf793e304b92a40e5979f9f0278f6c279 # release-actions main (kubemoot/release-actions#47)
 
       # crane reads the run image's files for the native libraries check (read-only, anonymous).
       - name: Install crane
@@ -198,7 +198,7 @@ jobs:
 
       - name: Hand the image to the index job
         id: handoff
-        uses: kubemoot/release-actions/arm64-handoff@cc0426046bff6c750b8c909559e6f6847d46deee # release-actions main (kubemoot/release-actions#44)
+        uses: kubemoot/release-actions/arm64-handoff@58cf97cbf793e304b92a40e5979f9f0278f6c279 # release-actions main (kubemoot/release-actions#47)
         with:
           name: ${{ inputs.name }}
           archive: ${{ runner.temp }}/arm64-image/image.tar

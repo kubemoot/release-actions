@@ -54,7 +54,7 @@ jobs:
 
     steps:
       - name: Push the arm64 half and write the index
-        uses: kubemoot/release-actions/push-arm64-image@cc0426046bff6c750b8c909559e6f6847d46deee # release-actions main (kubemoot/release-actions#44)
+        uses: kubemoot/release-actions/push-arm64-image@58cf97cbf793e304b92a40e5979f9f0278f6c279 # release-actions main (kubemoot/release-actions#47)
         with:
           artifact: ${{ inputs.name }}-arm64-image
           sha256: ${{ inputs.sha256 }}
