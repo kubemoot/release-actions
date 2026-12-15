@@ -31,7 +31,7 @@ BUILD_IMAGE_TOOL=push-arch-image
 source "$(dirname "${BASH_SOURCE[0]}")/build-image-lib.sh"
 
 # crane ARGS...: the registry client, always insecure (see the header).
-crane() { "${CRANE:-crane}" "$@" --insecure; }
+crane() { command "${CRANE:-crane}" "$@" --insecure; }
 
 # image_platform REF: "os/architecture" of the image REF's config, from the registry.
 image_platform() {
