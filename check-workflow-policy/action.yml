@@ -1,0 +1,23 @@
+name: Workflow policy
+description: >-
+  Fails when a workflow or composite action in the checked-out repository sets no top-level
+  permissions, uses an action or reusable workflow not pinned to a full commit sha, or runs
+  on pull_request_target (the OpenSSF Scorecard Token-Permissions, Pinned-Dependencies and
+  Dangerous-Workflow rules). Check out the repository first.
+
+inputs:
+  dirs:
+    description: Space-separated directories to scan, relative to the workspace
+    required: false
+    default: .github
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        DIRS: ${{ inputs.dirs }}
+        SCRIPT: ${{ github.action_path }}/check-workflow-policy.sh
+      run: |
+        read -r -a dirs <<<"${DIRS}"
+        bash "${SCRIPT}" "${dirs[@]}"
