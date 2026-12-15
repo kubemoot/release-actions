@@ -29,3 +29,4 @@ verify: ## Lint (shellcheck) and run every test script
 	CHECK_BRANCH_PINS=strict bash check-branch-pins.sh .github/workflows/*.y*ml */action.y*ml
 	bash check-arm64-workflows.sh
 	bash tests/test-check-arm64-workflows.sh
+	bash tests/test-arm64-input-check.sh
