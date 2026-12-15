@@ -1,0 +1,20 @@
+# The tools a GitHub-hosted arm64 runner (ubuntu-24.04-arm) needs to build the arm64 half of an
+# image: this repository's build helpers (BUILD_IMAGE_DIR, RELEASE_LIB, as setup exports them)
+# and the pinned arm64 pack, checked against its sha256. Holds no credential: a hosted arm64 job
+# never receives a secret or a registry value.
+name: arm64 build tools
+description: Export the build helpers and install the pinned pack
+
+runs:
+  using: composite
+  steps:
+    - name: Export the build helpers and install pack
+      shell: bash
+      env:
+        ACTION_PATH: ${{ github.action_path }}
+      run: |
+        lib="$(realpath -e "${ACTION_PATH}/../release-lib.sh")"
+        build_image="$(realpath -e "${ACTION_PATH}/../build-image")"
+        echo "RELEASE_LIB=${lib}" >> "$GITHUB_ENV"
+        echo "BUILD_IMAGE_DIR=${build_image}" >> "$GITHUB_ENV"
+        bash "${build_image}/install-pack.sh"

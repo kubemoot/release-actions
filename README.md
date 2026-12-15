@@ -179,7 +179,18 @@ never on the path; the hosted job holds no registry credential and no secret.
   the archive is arm64 and that `<repository>:<sha>-amd64` exists and is amd64, pushes the
   archive to `:<sha>-arm64`, writes the index of the two halves by digest, checks that it
   lists exactly linux/amd64 and linux/arm64, and only then points `:<sha>` and `:latest` at
-  it. A missing or mislabeled half fails the build: there is no amd64-only fallback.
+  it. A missing or mislabeled half fails the build: there is no amd64-only fallback. It takes
+  `--archive-sha256`, the sha256 the hosted job computed over the archive, and fails on a mismatch
+  before it reads or writes the registry.
+- `install-crane.sh` installs the pinned crane (the index job's registry client).
+
+The steps are shared as three composite actions and two reusable workflows, so a repository holds
+only the calls: `arm64-tools` (the build helpers and pack), `arm64-handoff` (hash and upload the
+archive; outputs `sha256`), `push-arm64-image` (download, verify, push, index), and the workflows
+`build-arm64-image.yaml` (the hosted job; `prepare` is a script of the calling repository that
+stages the application directory) and `index-arm64-image.yaml` (the in-cluster job; it needs the
+caller's amd64 build). No run script holds a `${{ }}` expression: values arrive through env.
+`check-branch-pins.sh` fails in CI when a `kubemoot/release-actions` pin comment names a branch.
 
 ## Signing
 

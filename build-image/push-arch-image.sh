@@ -16,7 +16,10 @@
 #      step alone, so none of them ever names a single-architecture image.
 # Only main builds an index; a branch build is amd64 only and keeps :branch-<sha>.
 #
-# Usage: push-arch-image.sh --sha SHA --ref REF ARCHIVE REPOSITORY
+# Usage: push-arch-image.sh --sha SHA --ref REF --archive-sha256 HEX ARCHIVE REPOSITORY
+#   --archive-sha256  the sha256 the hosted job computed over the archive before it uploaded it:
+#                this script hashes the archive it received and fails on a mismatch, before it
+#                reads or writes the registry, so a changed artifact is never pushed
 #   ARCHIVE      the image.tar of build-image-arm64.sh
 #   REPOSITORY   the image repository, e.g. <registry>/project/app
 # Env: CRANE (crane), already logged in to the registry. Every call passes --insecure: the
@@ -51,12 +54,22 @@ index_platforms() {
     | [.manifests[] | "\(.platform.os)/\(.platform.architecture)"] | sort | .[]'
 }
 
+# verify_archive ARCHIVE WANT: the archive hashes to WANT (the hosted job's sha256).
+verify_archive() {
+  local archive="$1" want="$2" got
+  [[ "$want" =~ ^[0-9a-f]{64}$ ]] || die "--archive-sha256 needs a sha256, got: ${want:-<none>}"
+  [ -f "$archive" ] || die "${archive} not found"
+  got="$(sha256sum "$archive" | cut -d' ' -f1)"
+  [ "$got" = "$want" ] || die "${archive} hashes to ${got}, not the ${want} the build job reported: the artifact changed in transit"
+}
+
 main() {
-  local sha="" ref=""
+  local sha="" ref="" want_sum=""
   while [ $# -gt 0 ]; do
     case "$1" in
       --sha) sha="${2:?--sha needs a value}"; shift 2 ;;
       --ref) ref="${2:?--ref needs a value}"; shift 2 ;;
+      --archive-sha256) want_sum="${2:?--archive-sha256 needs a value}"; shift 2 ;;
       --) shift; break ;;
       -*) die "unknown option: $1" ;;
       *) break ;;
@@ -67,6 +80,7 @@ main() {
   [ $# -eq 2 ] || die "usage: push-arch-image.sh --sha SHA --ref REF ARCHIVE REPOSITORY"
   local archive="$1" repo="$2"
   [ -n "$repo" ] || die "REPOSITORY is empty"
+  verify_archive "$archive" "$want_sum"
 
   local platform
   platform="$(archive_platform "$archive")" || exit 2
