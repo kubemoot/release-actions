@@ -762,7 +762,7 @@ rl_add_release() {
 }
 
 # rl_promote_single PREFIX TITLE OUT_DIR: promote a release candidate of a repository
-# with one version stream (kmctl, kubemoot-docs). RC_TAG names it: a <prefix>X.Y.Z-rc.N
+# with one version stream (kmoot, kubemoot-docs). RC_TAG names it: a <prefix>X.Y.Z-rc.N
 # tag on main is promoted as named; "latest" (or another prefix's tag) takes the highest
 # candidate reachable from that point. Plans the final <prefix>X.Y.Z tag on the
 # candidate's commit, writes OUT_DIR/notes.md and OUT_DIR/releases.tsv, pushes the tag

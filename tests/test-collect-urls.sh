@@ -133,8 +133,8 @@ present "a docs URL after an identifier on one line is kept" "$names" "https://k
 present "a URL that is an identifier in one file and a link in another is kept" "$names" "https://kubemoot.org/shared/"
 expect "prose that contains the word Namespace still counts" 0 "^https://kubemoot.org/docs/ns/$" \
   "$(files prose 'README.md=Namespace: see https://kubemoot.org/docs/ns/' 'Prefix.md=URI: [guide](https://kubemoot.org/docs/ns/)')"
-expect "a printed URL assigned to a url or link name counts" 0 "^https://kubemoot.org/get-kmctl$" \
-  "$(files url 'main.go=const installURL = "https://kubemoot.org/get-kmctl"')"
+expect "a printed URL assigned to a url or link name counts" 0 "^https://kubemoot.org/get-kmoot$" \
+  "$(files url 'main.go=const installURL = "https://kubemoot.org/get-kmoot"')"
 mkdir -p "${scratch}/ex/testdata"
 echo 'https://kubemoot.org/skip/' >"${scratch}/ex/testdata/a.go"
 echo 'https://kubemoot.org/docs/extra/' >"${scratch}/ex/b.txt"
