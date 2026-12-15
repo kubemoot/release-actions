@@ -1,0 +1,204 @@
+# The hosted arm64 half of a multi-arch image, shared by every repository that builds one. It
+# runs on GitHub's free arm64 runner (ubuntu-24.04-arm), natively, on main only, with a read-only
+# token and no secret, no registry value and no registry login: Harbor is pushed to from the
+# in-cluster runner alone (index-arm64-image.yaml). The image is handed over as the workflow
+# artifact <name>-arm64-image, and the workflow outputs the sha256 of its archive, which the
+# index job verifies before it pushes anything.
+#
+# The repository keeps only what is its own: a `prepare` script that stages the application
+# directory and the arguments of build-image-arm64.sh (the contract below), or a Dockerfile.
+#
+# Call it from a job that runs on main only and passes no secrets:
+#
+#   build-image-arm64:
+#     if: github.ref == 'refs/heads/main'
+#     permissions:
+#       contents: read
+#     uses: kubemoot/release-actions/.github/workflows/build-arm64-image.yaml@<sha> # vX.Y.Z
+#     with:
+#       name: mcp-bridge
+#       prepare: .github/scripts/arm64-prepare-go.sh
+#       prepare-args: --module mcp-bridge --package ./cmd/bridge/ --binary mcp-bridge
+#
+# The prepare contract: it runs from the repository root with APP_DIR (an existing directory to stage
+# the application into), ARGS_FILE (a file to append build-image-arm64.sh arguments to, one per line)
+# and DOWNLOAD_DIR (where `download-artifact` was fetched), and prepare-args as its arguments.
+#
+# Every input reaches a script through env and is checked against a pattern first; no expression sits
+# in a run: block.
+name: Build arm64 image
+
+on:
+  workflow_call:
+    inputs:
+      name:
+        description: 'The image name; the artifact is <name>-arm64-image.'
+        required: true
+        type: string
+      timeout-minutes:
+        description: 'The job timeout: 30 for an ordinary build, 60 for a native image.'
+        required: false
+        default: 30
+        type: number
+      go-version-file:
+        description: 'A go.mod (or .go-version) file of the repository: Go of that version is set up when given.'
+        required: false
+        default: ''
+        type: string
+      graalvm:
+        description: 'Set up GraalVM Community 25, the native toolchain and crane (a native image build).'
+        required: false
+        default: false
+        type: boolean
+      python-version:
+        description: 'Set up this Python version when given (the native boot check runs a stub server).'
+        required: false
+        default: ''
+        type: string
+      download-artifact:
+        description: 'A workflow artifact of the amd64 build to fetch into DOWNLOAD_DIR (a tested jar).'
+        required: false
+        default: ''
+        type: string
+      prepare:
+        description: 'A script of the calling repository that stages the application (see the contract above).'
+        required: false
+        default: ''
+        type: string
+      prepare-args:
+        description: 'The arguments of the prepare script, separated by spaces.'
+        required: false
+        default: ''
+        type: string
+      build-args:
+        description: 'Arguments of build-image-arm64.sh, separated by spaces (a Dockerfile build: --dockerfile FILE and labels).'
+        required: false
+        default: ''
+        type: string
+      context:
+        description: 'The build context directory; empty: the staged application directory.'
+        required: false
+        default: ''
+        type: string
+    outputs:
+      sha256:
+        description: The sha256 of the image archive handed to the index job.
+        value: ${{ jobs.build.outputs.sha256 }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: ${{ inputs.name }}-build-image-arm64
+    # Hosted, native arm64: no emulation, no registry credential, no secret.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04-arm
+    timeout-minutes: ${{ inputs.timeout-minutes }}
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.handoff.outputs.sha256 }}
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Check the inputs
+        env:
+          NAME: ${{ inputs.name }}
+          GO_VERSION_FILE: ${{ inputs.go-version-file }}
+          PYTHON_VERSION: ${{ inputs.python-version }}
+          DOWNLOAD: ${{ inputs.download-artifact }}
+          PREPARE: ${{ inputs.prepare }}
+          PREPARE_ARGS: ${{ inputs.prepare-args }}
+          BUILD_ARGS: ${{ inputs.build-args }}
+          CONTEXT: ${{ inputs.context }}
+        run: |
+          fail() { echo "::error::$*"; exit 1; }
+          [[ "${NAME}" =~ ^[a-z0-9][a-z0-9-]*$ ]] || fail "bad image name: ${NAME}"
+          [[ "${GO_VERSION_FILE}" =~ ^([A-Za-z0-9][A-Za-z0-9._/-]*)?$ ]] || fail "bad go-version-file: ${GO_VERSION_FILE}"
+          [[ "${PYTHON_VERSION}" =~ ^([0-9][0-9.]*)?$ ]] || fail "bad python-version: ${PYTHON_VERSION}"
+          [[ "${DOWNLOAD}" =~ ^([A-Za-z0-9][A-Za-z0-9._-]*)?$ ]] || fail "bad download-artifact: ${DOWNLOAD}"
+          [[ "${PREPARE}" =~ ^([A-Za-z0-9][A-Za-z0-9._/-]*)?$ ]] || fail "bad prepare: ${PREPARE}"
+          [[ "${PREPARE_ARGS}" =~ ^[A-Za-z0-9._/\ :=@+-]*$ ]] || fail "bad prepare-args: ${PREPARE_ARGS}"
+          [[ "${BUILD_ARGS}" =~ ^[A-Za-z0-9._/\ :=@+-]*$ ]] || fail "bad build-args: ${BUILD_ARGS}"
+          [[ "${CONTEXT}" =~ ^([A-Za-z0-9][A-Za-z0-9._/-]*)?$ ]] || fail "bad context: ${CONTEXT}"
+          [ -z "${PREPARE}" ] || [ -f "${PREPARE}" ] || fail "prepare script ${PREPARE} not found"
+          [ -z "${GO_VERSION_FILE}" ] || [ -f "${GO_VERSION_FILE}" ] || fail "${GO_VERSION_FILE} not found"
+          [ -z "${CONTEXT}" ] || [ -d "${CONTEXT}" ] || fail "context ${CONTEXT} not found"
+          [ -n "${PREPARE}" ] || [ -n "${CONTEXT}" ] || fail "give a prepare script or a context"
+
+      - name: Set up Go
+        if: inputs.go-version-file != ''
+        uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version-file: ${{ inputs.go-version-file }}
+          cache: false
+
+      - name: Set up GraalVM Community 25
+        if: inputs.graalvm
+        uses: graalvm/setup-graalvm@60e76998d25690099182b796e99b8804da582d90 # v1.6.10
+        with:
+          java-version: '25'
+          distribution: 'graalvm-community'
+          cache: 'gradle'
+          native-image-job-reports: 'false'
+
+      - name: Install the native toolchain
+        if: inputs.graalvm
+        run: sudo apt-get update -qq && sudo apt-get install -y -qq gcc zlib1g-dev
+
+      - name: Set up Python
+        if: inputs.python-version != ''
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: ${{ inputs.python-version }}
+
+      - name: Set up the arm64 build tools
+        uses: kubemoot/release-actions/arm64-tools@b073e3bd96cd0b69164ccc646b223f75d2998faa # release-actions agent/arm64
+
+      # crane reads the run image's files for the native libraries check (read-only, anonymous).
+      - name: Install crane
+        if: inputs.graalvm
+        run: bash "${BUILD_IMAGE_DIR}/install-crane.sh"
+
+      - name: Fetch the tested artifact of the amd64 build
+        if: inputs.download-artifact != ''
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: ${{ inputs.download-artifact }}
+          path: ${{ runner.temp }}/download
+
+      - name: Stage the application and build the arm64 image
+        env:
+          SHA: ${{ github.sha }}
+          PREPARE: ${{ inputs.prepare }}
+          PREPARE_ARGS: ${{ inputs.prepare-args }}
+          BUILD_ARGS: ${{ inputs.build-args }}
+          CONTEXT: ${{ inputs.context }}
+          GOTOOLCHAIN: local
+        run: |
+          app="${RUNNER_TEMP}/app"
+          args_file="${RUNNER_TEMP}/build-args"
+          mkdir -p "${app}" "${RUNNER_TEMP}/download"
+          : > "${args_file}"
+          if [ -n "${PREPARE}" ]; then
+            read -r -a prepare_args <<<"${PREPARE_ARGS}"
+            APP_DIR="${app}" ARGS_FILE="${args_file}" DOWNLOAD_DIR="${RUNNER_TEMP}/download" \
+              bash "${PREPARE}" ${prepare_args[@]+"${prepare_args[@]}"}
+          fi
+          mapfile -t staged < "${args_file}"
+          read -r -a given <<<"${BUILD_ARGS}"
+          bash "${BUILD_IMAGE_DIR}/build-image-arm64.sh" --sha "${SHA}" \
+            ${staged[@]+"${staged[@]}"} ${given[@]+"${given[@]}"} \
+            "${CONTEXT:-${app}}" "${RUNNER_TEMP}/arm64-image"
+
+      - name: Hand the image to the index job
+        id: handoff
+        uses: kubemoot/release-actions/arm64-handoff@b073e3bd96cd0b69164ccc646b223f75d2998faa # release-actions agent/arm64
+        with:
+          name: ${{ inputs.name }}
+          archive: ${{ runner.temp }}/arm64-image/image.tar
