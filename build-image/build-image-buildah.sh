@@ -41,10 +41,14 @@
 #   --file PATH            the Dockerfile, relative to CONTEXT_DIR (Dockerfile)
 #   --label KEY=VALUE      an image label (repeatable)
 #   --extra-tag TAG        one more tag to push, on main only (repeatable); other refs
-#                          leave it out, so a branch never moves it
+#                          leave it out, so a branch never moves it; needs --single-arch
+#   --single-arch          the image is amd64 only: push :<sha> and :latest, no -amd64 suffix
 #
-# Tags (see image_plan in build-image-lib.sh): main pushes :<sha>, which the release
-# retags, and :latest. Any other ref pushes only :branch-<sha>. No layer cache is kept.
+# Tags (see image_plan in build-image-lib.sh): main pushes :<sha>-amd64 and :latest-amd64,
+# the amd64 half of a multi-arch image; push-arch-image.sh writes :<sha> and :latest as the
+# index of both halves, and the release retags :<sha>. --single-arch pushes :<sha> and
+# :latest directly, for an image that stays amd64 only. Any other ref pushes only
+# :branch-<sha>. No layer cache is kept.
 # Env:
 #   REGISTRY (required)           the registry host, e.g. registry.example.org
 #   REGISTRY_HOST_IP (required)   the in-cluster address the host alias points at
@@ -73,29 +77,18 @@ printf "%s\n" "$BUILD_IMAGES" | while IFS= read -r image; do
   echo "pushed ${image}@$(cat /tmp/digest)"
 done'
 
-# valid_label KEY=VALUE: true when KEY is a label key (letters, digits, . _ - /) and the
-# whole pair is one line.
-valid_label() {
-  [[ "$1" =~ ^[A-Za-z0-9][A-Za-z0-9._/-]*= ]] && [[ "$1" != *$'\n'* ]]
-}
-
 # valid_tag TAG: true when TAG is an image tag (at most 128 of [A-Za-z0-9_.-], not
 # starting with . or -).
 valid_tag() {
   [[ "$1" =~ ^[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}$ ]]
 }
 
-# valid_dockerfile PATH: true when PATH is a relative path that stays in the context.
-valid_dockerfile() {
-  [[ -n "$1" && "$1" != /* && "/$1/" != */../* && "$1" != *$'\n'* ]]
-}
-
-# build_images REPOSITORY SHA REF [EXTRA_TAG...]: the images to push, one per line. The
-# image_plan images, then on main each extra tag.
+# build_images REPOSITORY SHA REF ARCH_SUFFIX [EXTRA_TAG...]: the images to push, one per
+# line. The image_plan images, then on main each extra tag.
 build_images() {
-  local repo="$1" sha="$2" ref="$3" plan line tag
-  shift 3
-  plan="$(image_plan "$repo" "$sha" "$ref")" || exit 2
+  local repo="$1" sha="$2" ref="$3" suffix="$4" plan line tag
+  shift 4
+  plan="$(image_plan "$repo" "$sha" "$ref" "$suffix")" || exit 2
   while IFS= read -r line; do
     case "$line" in
       "cache "* | "previous "*) ;;
@@ -163,7 +156,7 @@ pod_overrides() {
 }
 
 main() {
-  local pod="" sha="" ref="" file="Dockerfile" labels="" extra_tags=()
+  local pod="" sha="" ref="" file="Dockerfile" labels="" extra_tags=() suffix="-amd64"
   while [ $# -gt 0 ]; do
     case "$1" in
       --pod) pod="${2:?--pod needs a value}"; shift 2 ;;
@@ -178,6 +171,7 @@ main() {
       --extra-tag)
         valid_tag "${2:-}" || die "--extra-tag needs an image tag, got: ${2:-}"
         extra_tags+=("$2"); shift 2 ;;
+      --single-arch) suffix=""; shift ;;
       --) shift; break ;;
       -*) die "unknown option: $1" ;;
       *) break ;;
@@ -186,6 +180,7 @@ main() {
   [ -n "$pod" ] || die "--pod is required"
   [ -n "$sha" ] || die "--sha is required"
   [ -n "$ref" ] || die "--ref is required"
+  [ -z "$suffix" ] || [ "${#extra_tags[@]}" -eq 0 ] || die "--extra-tag needs --single-arch: a multi-arch image's tags are written by push-arch-image.sh"
   [ $# -eq 2 ] || die "usage: build-image-buildah.sh [options] CONTEXT_DIR REPOSITORY"
   local context="$1" repo="$2"
   [ -d "$context" ] || die "context directory not found: ${context}"
@@ -194,7 +189,7 @@ main() {
   : "${REGISTRY_HOST_IP:?REGISTRY_HOST_IP required}"
 
   local images here images_file builder args_json overrides
-  images="$(build_images "$repo" "$sha" "$ref" "${extra_tags[@]}")" || exit 2
+  images="$(build_images "$repo" "$sha" "$ref" "$suffix" ${extra_tags[@]+"${extra_tags[@]}"})" || exit 2
   here="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
   images_file="${IMAGES_FILE:-${here}/buildah/images.yaml}"
   builder="$(pinned_image "$images_file" buildah)" || exit 2

@@ -64,12 +64,14 @@ check_valid "empty Dockerfile path" valid_dockerfile "" invalid
 
 sha=0123456789abcdef0123456789abcdef01234567
 check "main pushes :<sha> and :latest" "r/a:${sha} r/a:latest" \
-  "$(build_images r/a "$sha" refs/heads/main | paste -sd' ')"
+  "$(build_images r/a "$sha" refs/heads/main "" | paste -sd' ')"
+check "main pushes only the amd64 half of a multi-arch image" "r/a:${sha}-amd64 r/a:latest-amd64" \
+  "$(build_images r/a "$sha" refs/heads/main -amd64 | paste -sd' ')"
 check "main adds the extra tags" "r/a:${sha} r/a:latest r/a:2.338.0-homelab" \
-  "$(build_images r/a "$sha" refs/heads/main 2.338.0-homelab | paste -sd' ')"
+  "$(build_images r/a "$sha" refs/heads/main "" 2.338.0-homelab | paste -sd' ')"
 check "a branch pushes only :branch-<sha>, without the extra tags" "r/a:branch-${sha}" \
-  "$(build_images r/a "$sha" refs/heads/agent/buildah 2.338.0-homelab | paste -sd' ')"
-check_fails "a short SHA is refused" build_images r/a 0123abcd refs/heads/main
+  "$(build_images r/a "$sha" refs/heads/agent/buildah "" 2.338.0-homelab | paste -sd' ')"
+check_fails "a short SHA is refused" build_images r/a 0123abcd refs/heads/main ""
 
 bargs="$(buildah_args Dockerfile $'org.opencontainers.image.licenses=Apache-2.0\n' $'r/a:1\nr/a:latest\n')"
 check "buildah arguments" \
@@ -155,7 +157,7 @@ chmod +x "${work}/kubectl"
 echo 'FROM scratch' > "${work}/ctx/Dockerfile"
 mkdir -p "${work}/ctx/sub" && echo 'FROM scratch' > "${work}/ctx/sub/Containerfile"
 run_main() { REGISTRY=reg.example REGISTRY_HOST_IP=10.0.0.1 KUBECTL="${work}/kubectl" NAMESPACE=ns1 main "$@"; }
-run_main --pod b-1 --sha "$sha" --ref refs/heads/main --extra-tag 2.338.0-homelab \
+run_main --pod b-1 --sha "$sha" --ref refs/heads/main --single-arch --extra-tag 2.338.0-homelab \
   --label org.opencontainers.image.revision="$sha" "${work}/ctx" reg.example/a >/dev/null
 check "kubectl runs the pod" "run b-1" "$(sed -n '1,2p' "${work}/kubectl.args" | paste -sd' ')"
 check "kubectl in the namespace" 1 "$(grep -cx -- '--namespace=ns1' "${work}/kubectl.args")"
@@ -174,13 +176,21 @@ check "the default push secret" harbor-push "$(jq -r '.spec.volumes[] | select(.
 check "the default seccomp profile" profiles/image-build.json "$(jq -r '.spec.securityContext.seccompProfile.localhostProfile' <<<"$overrides")"
 
 PUSH_SECRET=s2 SECCOMP_PROFILE=profiles/x.json run_main --pod b-2 --sha "$sha" --ref refs/heads/agent/x \
-  --extra-tag 1.0.0 --file sub/Containerfile "${work}/ctx" reg.example/a >/dev/null
+  --single-arch --extra-tag 1.0.0 --file sub/Containerfile "${work}/ctx" reg.example/a >/dev/null
 overrides="$(sed -n 's/^--overrides=//p' "${work}/kubectl.args")"
 check "a branch builds only :branch-<sha>" "--tag=reg.example/a:branch-${sha}" \
   "$(jq -r '[.spec.containers[0].args[] | select(startswith("--tag="))] | join(" ")' <<<"$overrides")"
 check "--file picks the Dockerfile" 1 "$(jq '[.spec.containers[0].args[] | select(. == "--file=/workspace/sub/Containerfile")] | length' <<<"$overrides")"
 check "PUSH_SECRET picks the secret" s2 "$(jq -r '.spec.volumes[] | select(.name == "docker-config") | .secret.secretName' <<<"$overrides")"
 check "SECCOMP_PROFILE picks the profile" profiles/x.json "$(jq -r '.spec.securityContext.seccompProfile.localhostProfile' <<<"$overrides")"
+
+run_main --pod b-4 --sha "$sha" --ref refs/heads/main "${work}/ctx" reg.example/a >/dev/null
+overrides="$(sed -n 's/^--overrides=//p' "${work}/kubectl.args")"
+check "a multi-arch image's main build tags only the -amd64 half" \
+  "--tag=reg.example/a:${sha}-amd64 --tag=reg.example/a:latest-amd64" \
+  "$(jq -r '[.spec.containers[0].args[] | select(startswith("--tag="))] | join(" ")' <<<"$overrides")"
+check_fails "--extra-tag without --single-arch is refused" \
+  run_main --pod b-5 --sha "$sha" --ref refs/heads/main --extra-tag x "${work}/ctx" reg.example/a
 
 ok=(--pod p --sha "$sha" --ref refs/heads/main)
 check_fails "main without --pod" run_main --sha "$sha" --ref refs/heads/main "${work}/ctx" reg.example/a

@@ -141,9 +141,15 @@ check "a buildpack with several versions in the builder runs at the newest" \
 
 # The tag and cache plan per ref.
 sha=0123456789abcdef0123456789abcdef01234567
-check "main pushes :<sha> and :latest, reuses :latest, caches as main" \
-  "r/a:${sha} r/a:latest cache r/a-buildcache:main previous r/a:latest" \
+check "main pushes :<sha>-amd64 and :latest-amd64, reuses :latest-amd64, caches as main" \
+  "r/a:${sha}-amd64 r/a:latest-amd64 cache r/a-buildcache:main previous r/a:latest-amd64" \
   "$(image_plan r/a "$sha" refs/heads/main | paste -sd' ')"
+check "an amd64-only image keeps :<sha> and :latest" \
+  "r/a:${sha} r/a:latest cache r/a-buildcache:main previous r/a:latest" \
+  "$(image_plan r/a "$sha" refs/heads/main "" | paste -sd' ')"
+check "main never plans :<sha> or :latest for a multi-arch image" 0 \
+  "$(image_plan r/a "$sha" refs/heads/main | grep -cE "^r/a:(latest|${sha})$" || true)"
+check_fails "image_plan refuses an odd architecture suffix" image_plan r/a "$sha" refs/heads/main "-amd64;x"
 check "a branch pushes only :branch-<sha> with its own cache" \
   "r/a:branch-${sha} cache r/a-buildcache:branch-agent-buildpacks-indexer" \
   "$(image_plan r/a "$sha" refs/heads/agent/buildpacks-indexer | paste -sd' ')"
@@ -172,8 +178,8 @@ check "the context arrives on stdin" "./app.txt" "$(tar -tzf "${work}/kubectl.st
 overrides="$(sed -n 's/^--overrides=//p' "${work}/kubectl.args")"
 cargs="$(jq -c '.spec.containers[0].args' <<<"$overrides")"
 check "the run image is pinned" 1 "$(jq '[.[] | select(test("^-run-image=docker.io/paketobuildpacks/ubuntu-noble-run-tiny:.*@sha256:"))] | length' <<<"$cargs")"
-check "main builds :<sha>" "reg.example/a:${sha}" "$(jq -r '.[-1]' <<<"$cargs")"
-check "main also tags :latest" '["-tag=reg.example/a:latest"]' "$(jq -c '[.[] | select(startswith("-tag="))]' <<<"$cargs")"
+check "main builds :<sha>-amd64" "reg.example/a:${sha}-amd64" "$(jq -r '.[-1]' <<<"$cargs")"
+check "main also tags :latest-amd64" '["-tag=reg.example/a:latest-amd64"]' "$(jq -c '[.[] | select(startswith("-tag="))]' <<<"$cargs")"
 check "main caches as main" 1 "$(jq '[.[] | select(. == "-cache-image=reg.example/a-buildcache:main")] | length' <<<"$cargs")"
 check "build env reaches the pod" BP_JVM_VERSION=25 "$(jq -r '.spec.containers[0].env[] | select(.name == "BUILD_ENV") | .value' <<<"$overrides")"
 check "the builder's own order without --buildpack" 0 "$(jq '[.[] | select(startswith("-order="))] | length' <<<"$cargs")"
@@ -184,10 +190,15 @@ run_main --pod bp-3 --sha "$sha" --ref refs/heads/main --run-image run-static \
 overrides="$(sed -n 's/^--overrides=//p' "${work}/kubectl.args")"
 cargs="$(jq -c '.spec.containers[0].args' <<<"$overrides")"
 check "--buildpack passes the platform order file to the creator" 1 "$(jq '[.[] | select(. == "-order=/platform/order.toml")] | length' <<<"$cargs")"
-check "with --buildpack the image is still the last creator argument" "reg.example/a:${sha}" "$(jq -r '.[-1]' <<<"$cargs")"
+check "with --buildpack the image is still the last creator argument" "reg.example/a:${sha}-amd64" "$(jq -r '.[-1]' <<<"$cargs")"
 check "--buildpack ids reach the pod in order" "paketo-buildpacks/procfile paketo-buildpacks/image-labels" \
   "$(jq -r '.spec.containers[0].env[] | select(.name == "BUILD_BUILDPACKS") | .value' <<<"$overrides" | paste -sd' ')"
 check "--run-image run-static picks the static run image" 1 "$(jq '[.[] | select(test("^-run-image=docker.io/paketobuildpacks/ubuntu-noble-run-static:.*@sha256:"))] | length' <<<"$cargs")"
+
+run_main --pod bp-4 --sha "$sha" --ref refs/heads/main --single-arch "${work}/ctx" reg.example/a >/dev/null
+cargs="$(sed -n 's/^--overrides=//p' "${work}/kubectl.args" | jq -c '.spec.containers[0].args')"
+check "--single-arch builds :<sha> and tags :latest" "-tag=reg.example/a:latest reg.example/a:${sha}" \
+  "$(jq -r '[.[] | select(startswith("reg.example/a:") or startswith("-tag="))] | join(" ")' <<<"$cargs")"
 
 run_main --pod bp-2 --sha "$sha" --ref refs/heads/agent/x "${work}/ctx" reg.example/a >/dev/null
 cargs="$(sed -n 's/^--overrides=//p' "${work}/kubectl.args" | jq -c '.spec.containers[0].args')"
