@@ -21,3 +21,6 @@ verify: ## Lint (shellcheck) and run every test script
 	bash tests/test-dependency-rollup.sh
 	bash tests/test-build-image-buildpacks.sh
 	bash tests/test-build-image-buildah.sh
+	bash tests/test-build-image-arm64.sh
+	bash tests/test-push-arch-image.sh
+	bash tests/test-install-pack.sh
