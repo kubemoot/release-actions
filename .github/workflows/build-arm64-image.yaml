@@ -122,7 +122,7 @@ jobs:
           [[ "${GO_VERSION_FILE}" =~ ^([A-Za-z0-9][A-Za-z0-9._/-]*)?$ ]] || fail "bad go-version-file: ${GO_VERSION_FILE}"
           [[ "${PYTHON_VERSION}" =~ ^([0-9][0-9.]*)?$ ]] || fail "bad python-version: ${PYTHON_VERSION}"
           [[ "${DOWNLOAD}" =~ ^([A-Za-z0-9][A-Za-z0-9._-]*)?$ ]] || fail "bad download-artifact: ${DOWNLOAD}"
-          [[ "${PREPARE}" =~ ^([A-Za-z0-9][A-Za-z0-9._/-]*)?$ ]] || fail "bad prepare: ${PREPARE}"
+          [[ "${PREPARE}" =~ ^(\.?[A-Za-z0-9][A-Za-z0-9._/-]*)?$ ]] && [[ "${PREPARE}" != *..* ]] || fail "bad prepare: ${PREPARE}"
           [[ "${PREPARE_ARGS}" =~ ^[A-Za-z0-9._/\ :=@+-]*$ ]] || fail "bad prepare-args: ${PREPARE_ARGS}"
           [[ "${BUILD_ARGS}" =~ ^[A-Za-z0-9._/\ :=@+-]*$ ]] || fail "bad build-args: ${BUILD_ARGS}"
           [[ "${CONTEXT}" =~ ^([A-Za-z0-9][A-Za-z0-9._/-]*)?$ ]] || fail "bad context: ${CONTEXT}"
