@@ -74,8 +74,17 @@ echo hello > "${work}/ctx/app.txt"
 echo 'FROM scratch' > "${work}/ctx/Dockerfile"
 cat > "${work}/pack" <<FAKE
 #!/usr/bin/env bash
+if [ "\$1 \$2" = "builder inspect" ]; then
+  printf '%s\n' "\$@" > "${work}/pack.inspect.args"
+  cat "${work}/inspect.json"
+  exit 0
+fi
 printf '%s\n' "\$@" > "${work}/pack.args"
 FAKE
+# The builder holds two versions of nodejs and one of procfile, as Paketo builders do.
+cat > "${work}/inspect.json" <<'JSON'
+{"remote_info":{"buildpacks":[{"id":"paketo-buildpacks/nodejs","version":"9.2.0"},{"id":"paketo-buildpacks/nodejs","version":"10.1.0"},{"id":"paketo-buildpacks/procfile","version":"5.11.0"}]},"local_info":null}
+JSON
 cat > "${work}/docker" <<FAKE
 #!/usr/bin/env bash
 printf '%s\n' "\$@" > "${work}/docker.\$1.args"
@@ -92,6 +101,10 @@ check "the pinned builder is used" 1 "$(grep -c '^docker.io/paketobuildpacks/ubu
 check "the pinned run image is used" 1 "$(grep -c '^docker.io/paketobuildpacks/ubuntu-noble-run:.*@sha256:' "${work}/pack.args")"
 check "the image is saved" "save --output ${work}/out/image.tar arm64-build/image:${sha}" "$(paste -sd' ' "${work}/docker.save.args")"
 check "image.tar is written" yes "$([ -s "${work}/out/image.tar" ] && echo yes || echo no)"
+check "a bare buildpack id runs as the newest version the builder holds" 1 "$(grep -cx 'paketo-buildpacks/nodejs@10.1.0' "${work}/pack.args")"
+check "the builder that is inspected is the pinned builder" 1 "$(grep -c '^docker.io/paketobuildpacks/ubuntu-noble-builder:.*@sha256:' "${work}/pack.inspect.args")"
+check_fails "a buildpack the builder does not hold is refused" env HOST_ARCH=aarch64 PACK="${work}/pack" DOCKER="${work}/docker" \
+  bash "${here}/build-image-arm64.sh" --sha "$sha" --builder builder --run-image run-base --buildpack paketo-buildpacks/none "${work}/ctx" "${work}/out3"
 check "no docker build in buildpacks mode" no "$([ -e "${work}/docker.build.args" ] && echo yes || echo no)"
 
 run_main --sha "$sha" --dockerfile Dockerfile --label org.opencontainers.image.revision="$sha" \
