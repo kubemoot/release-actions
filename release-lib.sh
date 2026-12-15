@@ -869,10 +869,13 @@ rl_signed() {
 }
 
 # rl_sign_artifact REPOSITORY DIGEST [earlier]: sign REPOSITORY@DIGEST in the release
-# registry and record it for the provenance attestation. An artifact already signed by
-# this workflow is not signed again; it is still recorded unless "earlier" says an
-# earlier release published it (and attested it then). A failure returns non-zero,
-# which stops the release before any tag is pushed.
+# registry and record it for the provenance attestation. The signing is recursive: a
+# multi-arch index and every platform manifest it lists each carry a keyless signature
+# (a policy controller or a node verifies the child digest it resolves); an image or chart
+# that is no index is signed alone. An artifact already signed by this workflow is not
+# signed again; it is still recorded unless "earlier" says an earlier release published
+# it (and attested it then). A failure returns non-zero, which stops the release before
+# any tag is pushed. The children of an index are recorded with rl_sign_record.
 rl_sign_artifact() {
   local repo="$1" digest="$2" earlier="${3:-}"
   if rl_is_dry; then
@@ -887,13 +890,27 @@ rl_sign_artifact() {
     echo "already signed ${repo}@${digest}"
     [ -z "$earlier" ] || return 0
   else
-    if ! cosign sign --yes "${repo}@${digest}"; then
+    if ! cosign sign --yes --recursive "${repo}@${digest}"; then
       echo "ERROR: signing ${repo}@${digest} failed" >&2
       return 1
     fi
     echo "signed ${repo}@${digest}"
   fi
-  printf '%s\t%s\n' "$repo" "$digest" >> "$RL_SIGN_SUBJECTS"
+  rl_sign_record "$repo" "$digest"
+}
+
+# rl_sign_record REPOSITORY DIGEST: record REPOSITORY@DIGEST for the provenance attestation,
+# one attestation per recorded line. A multi-arch image records its index and each child
+# platform manifest, which rl_sign_artifact's recursive signing has already signed.
+rl_sign_record() {
+  printf '%s\t%s\n' "$1" "$2" >> "$RL_SIGN_SUBJECTS"
+}
+
+# rl_index_children: reads a manifest (JSON) on stdin and prints the digest of each platform
+# manifest it lists, one per line; an image manifest lists none. Fails on input that is not
+# JSON, so an unreadable manifest is never read as "no children".
+rl_index_children() {
+  jq -r '(.manifests // []) | .[] | .digest | select(test("^sha256:[0-9a-f]{64}$"))' 
 }
 
 # rl_chart_repo TGZ: the release registry repository of a packaged chart.

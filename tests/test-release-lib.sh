@@ -747,7 +747,7 @@ check "and says so" "ERROR: refusing to sign ghcr.test/kubemoot/a without a sha2
 check "a refused digest signs nothing" 0 "$(grep -c '^cosign sign' "$SIGN_LOG" || true)"
 check "signs by digest" "signed ghcr.test/kubemoot/a@${digest_a}" \
   "$(DRY_RUN=false rl_sign_artifact ghcr.test/kubemoot/a "$digest_a")"
-check "with cosign sign --yes" 1 "$(grep -cx "cosign sign --yes ghcr.test/kubemoot/a@${digest_a}" "$SIGN_LOG")"
+check "with cosign sign --yes" 1 "$(grep -cx "cosign sign --yes --recursive ghcr.test/kubemoot/a@${digest_a}" "$SIGN_LOG")"
 check "and records it" "ghcr.test/kubemoot/a|${digest_a}" "$(tr '\t' '|' < "$RL_SIGN_SUBJECTS")"
 : > "$SIGN_LOG"
 check_status "signed finds a signature from this workflow" 0 rl_signed "ghcr.test/kubemoot/a@${digest_a}"
@@ -765,7 +765,7 @@ DRY_RUN=false rl_sign_artifact ghcr.test/kubemoot/a "$digest_a" earlier >/dev/nu
 check "an earlier release's signed artifact is not recorded" 2 "$(wc -l < "$RL_SIGN_SUBJECTS" | tr -d ' ')"
 DRY_RUN=false rl_sign_artifact ghcr.test/kubemoot/b "$digest_b" earlier >/dev/null
 check "an earlier release's unsigned artifact is signed and recorded" "1|3" \
-  "$(grep -cx "cosign sign --yes ghcr.test/kubemoot/b@${digest_b}" "$SIGN_LOG")|$(wc -l < "$RL_SIGN_SUBJECTS" | tr -d ' ')"
+  "$(grep -cx "cosign sign --yes --recursive ghcr.test/kubemoot/b@${digest_b}" "$SIGN_LOG")|$(wc -l < "$RL_SIGN_SUBJECTS" | tr -d ' ')"
 check_status "a signing failure fails" 1 env DRY_RUN=false COSIGN_FAIL=kubemoot/c bash -c \
   "source '${lib}'; RL_SIGN_SUBJECTS='${RL_SIGN_SUBJECTS}'; rl_sign_artifact ghcr.test/kubemoot/c '${digest_a}'"
 check "and names the reference" "ERROR: signing ghcr.test/kubemoot/c@${digest_a} failed" \
@@ -779,6 +779,19 @@ check "subjects as the attest matrix" \
   "$(rl_sign_subjects_json)"
 : > "$RL_SIGN_SUBJECTS"
 check "no subjects is an empty matrix" "[]" "$(rl_sign_subjects_json)"
+
+# A multi-arch index: its children are read from the manifest and recorded one by one.
+digest_c="sha256:$(printf 'c%.0s' {1..64})"
+index_json="{\"schemaVersion\":2,\"manifests\":[{\"digest\":\"${digest_a}\",\"platform\":{\"architecture\":\"amd64\",\"os\":\"linux\"}},{\"digest\":\"${digest_b}\",\"platform\":{\"architecture\":\"arm64\",\"os\":\"linux\"}}]}"
+check "an index lists its children's digests" "${digest_a} ${digest_b}" "$(rl_index_children <<<"$index_json" | paste -sd' ')"
+check "an image manifest has no children" "" "$(rl_index_children <<<'{"schemaVersion":2,"layers":[]}' | paste -sd' ')"
+check_status "a manifest that is not JSON is an error, not no children" 1 bash -c \
+  "source '${lib}'; echo 'not json' | rl_index_children"
+check "a malformed child digest is not listed" "" \
+  "$(rl_index_children <<<'{"manifests":[{"digest":"sha256:abc"}]}' | paste -sd' ')"
+rl_sign_record ghcr.test/kubemoot/a "$digest_c"
+check "rl_sign_record records a child for its own attestation" "ghcr.test/kubemoot/a|${digest_c}" "$(tr '\t' '|' < "$RL_SIGN_SUBJECTS")"
+: > "$RL_SIGN_SUBJECTS"
 PATH="$saved_path"
 rm -rf "$sign_dir"
 
