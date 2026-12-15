@@ -191,8 +191,11 @@ by digest, under the GitHub OIDC identity of the running workflow (the job needs
   job must be able to mint the OIDC token, and a real run logs cosign in to
   `RELEASE_REGISTRY` with `GHCR_USERNAME` and `GHCR_TOKEN`. A dry run only prints the
   identity the signatures would carry.
-- `rl_sign_artifact REPOSITORY DIGEST [earlier]` signs `REPOSITORY@DIGEST`, unless this
-  workflow signed it already, and records it in `OUT_DIR/subjects.tsv`; `earlier` leaves
+- `rl_sign_artifact REPOSITORY DIGEST [earlier]` signs `REPOSITORY@DIGEST` recursively
+  (`cosign sign --recursive`: a multi-arch index and every platform manifest it lists each
+  carry a signature), unless this workflow signed it already, and records it in
+  `OUT_DIR/subjects.tsv`; `rl_index_children` reads an index's child digests from its manifest
+  and `rl_sign_record REPOSITORY DIGEST` records each child, one attestation per line; `earlier` leaves
   out an artifact an earlier release published and attested. A failure stops the
   release before any tag.
 - `rl_chart_repo TGZ` is the release registry repository of a packaged chart.
