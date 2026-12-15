@@ -77,7 +77,7 @@ main() {
   done
   [[ "$sha" =~ ^[0-9a-f]{40}$ ]] || die "--sha needs a full commit SHA, got: ${sha}"
   [ "$ref" = "refs/heads/main" ] || die "only main builds a multi-arch index, got ref: ${ref:-<none>}"
-  [ $# -eq 2 ] || die "usage: push-arch-image.sh --sha SHA --ref REF ARCHIVE REPOSITORY"
+  [ $# -eq 2 ] || die "usage: push-arch-image.sh --sha SHA --ref REF --archive-sha256 SHA256 ARCHIVE REPOSITORY"
   local archive="$1" repo="$2"
   [ -n "$repo" ] || die "REPOSITORY is empty"
   verify_archive "$archive" "$want_sum"
