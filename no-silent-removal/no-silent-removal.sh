@@ -48,7 +48,7 @@ sorted_names() {
 # removed_test_names: names removed by the diff and added back nowhere in it (a move keeps the name).
 removed_test_names() {
   local diff names
-  diff="$(git -c core.quotePath=false diff --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -M -U0 --no-color "${range}")" || die "cannot diff ${range} (is the checkout deep enough? use fetch-depth: 0)"
+  diff="$(git -c core.quotePath=false diff --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -M -U3 --no-color "${range}")" || die "cannot diff ${range} (is the checkout deep enough? use fetch-depth: 0)"
   names="$(awk -f "${here}/removed-tests.awk" <<<"${diff}")"
   comm -23 <(sorted_names '-' "${names}") <(sorted_names '+' "${names}")
 }

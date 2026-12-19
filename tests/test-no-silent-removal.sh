@@ -150,6 +150,49 @@ expect "a removal behind a merge commit passes with Removes:" 0 merged
 # A missing inventory without a command names no command.
 INVENTORY=missing.txt INVENTORY_COMMAND="" expect "a missing inventory with no command fails plainly" 1 merged "is missing or empty"
 
+# Disabling a test in place removes it as far as the guard is concerned.
+filler="$(printf '\tx := %s\n' 1 2 3 4 5 6 7 8)"
+removal "go t.Skip" calc_test.go \
+  "package x${nl}func TestBeta(t *testing.T) {${nl}${filler}${nl}}" \
+  "package x${nl}func TestBeta(t *testing.T) {${nl}${filler}${nl}	t.Skip(\"later\")${nl}}" TestBeta
+removal "go t.Skipf near the func line" calc_test.go \
+  "package x${nl}func TestBeta(t *testing.T) {${nl}	x := 1${nl}}" \
+  "package x${nl}func TestBeta(t *testing.T) {${nl}	t.Skipf(\"no %d\", 1)${nl}	x := 1${nl}}" TestBeta
+removal "typescript test.skip" calc.test.ts \
+  "test('adds beta', () => {});" "test.skip('adds beta', () => {});" "adds beta"
+removal "typescript it.fixme" calc.test.ts \
+  "it('adds beta', () => {});" "it.fixme('adds beta', () => {});" "adds beta"
+removal "typescript xit" calc.test.ts \
+  "it('adds beta', () => {});" "xit('adds beta', () => {});" "adds beta"
+removal "typescript xdescribe" calc.spec.ts \
+  "describe('suite beta', () => {});" "xdescribe('suite beta', () => {});" "suite beta"
+removal "typescript describe.skip" calc.spec.ts \
+  "describe('suite beta', () => {});" "describe.skip('suite beta', () => {});" "suite beta"
+removal "java @Disabled" CalcTest.java \
+  "class CalcTest {${nl}  @Test${nl}  void betaWorks() {}${nl}}" \
+  "class CalcTest {${nl}  @Disabled(\"later\")${nl}  @Test${nl}  void betaWorks() {}${nl}}" betaWorks
+removal "python pytest.mark.skip" test_calc.py \
+  "def test_beta():${nl}    pass" "@pytest.mark.skip(reason='later')${nl}def test_beta():${nl}    pass" test_beta
+removal "python unittest.skip" test_calc.py \
+  "class T:${nl}    def test_beta(self):${nl}        pass" \
+  "class T:${nl}    @unittest.skip('later')${nl}    def test_beta(self):${nl}        pass" test_beta
+
+# A test that stays skipped, edited or moved on its line, is not newly disabled; un-skipping passes.
+repo reskip
+put reskip calc.test.ts "test.skip('adds beta', () => {});${nl}it('other', () => {});"
+put reskip calc_test.go "package x${nl}func TestBeta(t *testing.T) {${nl}	t.Skip(\"a\")${nl}}"
+commit reskip "test: add" && snap reskip
+put reskip calc.test.ts "  test.skip('adds beta', () => {});${nl}it('other', () => {});"
+put reskip calc_test.go "package x${nl}func TestBeta(t *testing.T) {${nl}	t.Skip(\"b\")${nl}}"
+commit reskip "$plain"
+expect "editing a skip that stays passes" 0 reskip
+repo unskip
+put unskip calc.test.ts "test.skip('adds beta', () => {});"
+commit unskip "test: add" && snap unskip
+put unskip calc.test.ts "test('adds beta', () => {});"
+commit unskip "$plain"
+expect "un-skipping a test passes" 0 unskip
+
 # A moved test keeps its name: nothing is removed.
 repo moved
 put moved a_test.go "package x${nl}func TestAlpha(t *testing.T) {}${nl}func TestBeta(t *testing.T) {}"
