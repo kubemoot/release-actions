@@ -141,7 +141,12 @@ Call `no-silent-removal/` from the pull request workflow of a repository, after 
 
 A finding names the removed test or surface item and what would allow it. To remove one on
 purpose, say so in a commit: a `type!:` subject, a `BREAKING CHANGE` line or a `Removes:` line
-(a test is also allowed by a commit message that names it; a surface item is not). Known limit: the removed and the added test names form one set across the whole diff, so a
+(a test is also allowed by a commit message that names it; a surface item is not). Disabling a test in place counts as removing it and needs the same recorded decision: an added
+`t.Skip(` (Go, attributed to the enclosing `Test` func), `.skip(` or `.fixme(` on `it`, `test` or
+`describe`, `xit(`, `xtest(`, `xdescribe(`, Java `@Disabled`, Python `@pytest.mark.skip` or
+`@unittest.skip`. A skip that is only edited or reindented, and un-skipping, pass.
+
+Known limit: the removed and the added test names form one set across the whole diff, so a
 removed table row named "empty" is hidden by any added "empty" elsewhere (the same rule as
 kubemoot's own fitness function). A test that returns only as a comment still counts as removed.
 To change the
