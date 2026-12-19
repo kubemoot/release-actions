@@ -141,7 +141,10 @@ Call `no-silent-removal/` from the pull request workflow of a repository, after 
 
 A finding names the removed test or surface item and what would allow it. To remove one on
 purpose, say so in a commit: a `type!:` subject, a `BREAKING CHANGE` line or a `Removes:` line
-(a test is also allowed by a commit message that names it; a surface item is not). To change the
+(a test is also allowed by a commit message that names it; a surface item is not). Known limit: the removed and the added test names form one set across the whole diff, so a
+removed table row named "empty" is hidden by any added "empty" elsewhere (the same rule as
+kubemoot's own fitness function). A test that returns only as a comment still counts as removed.
+To change the
 surface, regenerate the inventory file with the command and commit it in the same pull request.
 
 ## Build an image

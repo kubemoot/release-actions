@@ -35,6 +35,7 @@ die() {
 has_marker() {
   local subjects
   subjects="$(git log --format='%s' "${BASE}..HEAD")" || die "cannot read the commits since ${BASE}"
+  # The subject-only check is deliberately redundant: it keeps parity with kubemoot's arch_has_marker.
   grep -qE '^[a-z]+(\([^)]*\))?!:|^BREAKING CHANGE|^Removes:' <<<"${messages}" ||
     grep -qE '^[a-z]+(\([^)]*\))?!:' <<<"${subjects}"
 }
@@ -47,7 +48,7 @@ sorted_names() {
 # removed_test_names: names removed by the diff and added back nowhere in it (a move keeps the name).
 removed_test_names() {
   local diff names
-  diff="$(git diff -M -U0 --no-color "${range}")" || die "cannot diff ${range} (is the checkout deep enough? use fetch-depth: 0)"
+  diff="$(git -c core.quotePath=false diff --no-ext-diff --src-prefix=a/ --dst-prefix=b/ -M -U0 --no-color "${range}")" || die "cannot diff ${range} (is the checkout deep enough? use fetch-depth: 0)"
   names="$(awk -f "${here}/removed-tests.awk" <<<"${diff}")"
   comm -23 <(sorted_names '-' "${names}") <(sorted_names '+' "${names}")
 }
@@ -72,7 +73,11 @@ only_in() {
 check_drift() {
   local now diff_out
   if [ ! -s "${INVENTORY}" ]; then
-    finding "the inventory ${INVENTORY} is missing or empty; create it with: ${INVENTORY_COMMAND} > ${INVENTORY}"
+    if [ -n "${INVENTORY_COMMAND}" ]; then
+      finding "the inventory ${INVENTORY} is missing or empty; create it with: ${INVENTORY_COMMAND} > ${INVENTORY}"
+    else
+      finding "the inventory ${INVENTORY} is missing or empty"
+    fi
     return 0
   fi
   [ -n "${INVENTORY_COMMAND}" ] || return 0

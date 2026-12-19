@@ -102,6 +102,54 @@ removal "shell check" test-calc.sh \
   "check \"alpha case\" 0${nl}check \"beta case\" 0" \
   "check \"alpha case\" 0" "beta case"
 
+# A removed test that comes back only as a comment is still removed.
+commented() {
+  local label="$1" file="$2" old="$3" new="$4" tname="$5" r
+  r="cm-${label// /-}"
+  build_removal "$r" "$file" "$old" "$new" "$plain"
+  expect "${label}: commenting the test out fails" 1 "$r" "'${tname}'"
+}
+commented "go" calc_test.go "package x${nl}func TestBeta(t *testing.T) {}" "package x${nl}// func TestBeta(t *testing.T) {}" TestBeta
+commented "typescript" calc.test.ts "it('adds beta', () => {});" "// it('adds beta', () => {});" "adds beta"
+commented "javascript block comment" calc.spec.js "test('adds beta', () => {});" "/* test('adds beta', () => {}); */" "adds beta"
+commented "java" CalcTest.java "class CalcTest {${nl}  @Test${nl}  void betaWorks() {}${nl}}" "class CalcTest {${nl}  // @Test${nl}  // void betaWorks() {}${nl}}" betaWorks
+commented "python" test_calc.py "def test_beta():${nl}    pass" "# def test_beta():${nl}#    pass" test_beta
+commented "shell" test-calc.sh 'check "beta case" 0' '# check "beta case" 0' "beta case"
+
+# Forms of names the guard reads.
+removal "go suite method" calc_test.go \
+  "package x${nl}func (s *Suite) TestBeta() {}${nl}func (s *Suite) TestAlpha() {}" \
+  "package x${nl}func (s *Suite) TestAlpha() {}" TestBeta
+removal "typescript it.each" calc.test.ts \
+  "it.each([1, 2])('each beta %s', (n) => {});${nl}it('alpha', () => {});" \
+  "it('alpha', () => {});" "each beta %s"
+removal "typescript apostrophe" calc.test.ts \
+  "it(\"doesn't work\", () => {});${nl}it('alpha', () => {});" \
+  "it('alpha', () => {});" "doesn't work"
+removal "typescript metacharacters" calc.test.ts \
+  "it('works [a+b]', () => {});${nl}it('works a', () => {});" \
+  "it('works a', () => {});" "works [a+b]"
+removal "path with a space" "my dir/calc_test.go" \
+  "package x${nl}func TestBeta(t *testing.T) {}" "package x" TestBeta
+
+# A merge commit in the range: the removal on the merged branch is still read.
+repo merged
+put merged a_test.go "package x${nl}func TestBeta(t *testing.T) {}"
+commit merged "test: add" && snap merged
+git -C "${scratch}/merged" checkout -q -b side
+put merged a_test.go "package x"
+commit merged "$plain"
+git -C "${scratch}/merged" checkout -q -
+put merged other.txt "other"
+commit merged "docs: other"
+git -C "${scratch}/merged" -c user.name=tester -c user.email=tester@example.org merge -q --no-ff side -m "Merge branch side"
+expect "a removal behind a merge commit fails" 1 merged "'TestBeta'"
+git -C "${scratch}/merged" -c user.name=tester -c user.email=tester@example.org commit -q --amend -m "Merge branch side" -m "Removes: TestBeta"
+expect "a removal behind a merge commit passes with Removes:" 0 merged
+
+# A missing inventory without a command names no command.
+INVENTORY=missing.txt INVENTORY_COMMAND="" expect "a missing inventory with no command fails plainly" 1 merged "is missing or empty"
+
 # A moved test keeps its name: nothing is removed.
 repo moved
 put moved a_test.go "package x${nl}func TestAlpha(t *testing.T) {}${nl}func TestBeta(t *testing.T) {}"
