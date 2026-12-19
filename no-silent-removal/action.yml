@@ -1,0 +1,35 @@
+name: No silent removal
+description: >-
+  Fails a pull request that removes a test, or an inventoried surface item (a route, tool, CRD
+  field or chart value), without a recorded decision: a commit whose subject is type!: or
+  type(scope)!:, a message line starting BREAKING CHANGE or Removes:, or (tests only) a commit
+  message that names the removed test. Check the repository out with fetch-depth: 0 first, so
+  the base commit and the merge base are present. Outside a pull request (no base) it prints a
+  note and passes. Read-only; no token.
+
+inputs:
+  base:
+    description: The base commit of the pull request; empty means not a pull request
+    required: false
+    default: ${{ github.event.pull_request.base.sha }}
+  inventory:
+    description: Optional path, relative to the repository root, of a committed surface inventory
+    required: false
+    default: ''
+  inventory-command:
+    description: Optional command that prints the inventory; its output must equal the committed inventory file
+    required: false
+    default: ''
+
+runs:
+  using: composite
+  steps:
+    - name: Guard against silent removal
+      shell: bash
+      env:
+        BASE: ${{ inputs.base }}
+        ROOT: ${{ github.workspace }}
+        INVENTORY: ${{ inputs.inventory }}
+        INVENTORY_COMMAND: ${{ inputs.inventory-command }}
+        SCRIPT: ${{ github.action_path }}/no-silent-removal.sh
+      run: bash "${SCRIPT}"
