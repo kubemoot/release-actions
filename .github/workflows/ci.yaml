@@ -23,6 +23,15 @@ jobs:
           # release-candidate-version reads the commit history and tags.
           fetch-depth: 0
 
+      # A pull request removes no test and no action input or output without a recorded decision
+      # (feat!, BREAKING CHANGE or Removes:). The checkout above has the full history.
+      - name: Guard against silent removal
+        if: github.event_name == 'pull_request'
+        uses: ./no-silent-removal
+        with:
+          inventory: .github/surface-inventory.txt
+          inventory-command: bash .github/scripts/surface-inventory.sh
+
       # Lint and every test script: the same target the pre-push hook runs (Makefile).
       - name: Verify
         run: make verify
