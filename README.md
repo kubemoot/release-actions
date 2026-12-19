@@ -13,6 +13,7 @@ The release pipeline pieces that every Kubemoot repository shares, kept in one p
 | `record-status/` | Composite action: sets the `release/dry-run` commit status on each candidate commit a Publish Release dry run covers (success when every job of the run passed or was skipped, failure otherwise, the run URL as target_url); a last job that `needs` every dry-run job calls it with `statuses: write` on that job only |
 | `require-release-evidence/` | Composite action, the read-only gate of Publish Release: refuses unless the commit about to be published carries a success status for `staging`, `release/dry-run` and `release/walkthrough` (and any context a caller adds, such as `release/rehearsal`). It reads one commit-status document, records nothing and runs nothing; a dry run only reports. Call it with `statuses: read` before the publish steps |
 | `public-safety/` | Composite action: fails when a tracked file holds a name that belongs to one install or a secret, and when gitleaks (pinned version and sha256) finds a secret in the history. Allowlist: `.public-safety-allow` (`PATH\|PATTERN\|REASON`). Called from a repository's Staging workflow; checkout with `fetch-depth: 0` first |
+| `no-silent-removal/` | Composite action (inputs `base`, default the pull request base sha; `inventory`; `inventory-command`) with its script `no-silent-removal.sh` and test `tests/test-no-silent-removal.sh`: fails a pull request that removes a test (Go, TypeScript and JavaScript, Java, Python, shell `check "name"` cases; a move or rename keeps the name) or, when an inventory is given, a line of the committed surface inventory, without a recorded decision: a commit subject `type!:` or `type(scope)!:`, a message line starting `BREAKING CHANGE` or `Removes:`, or for a test a commit message that names it. The inventory must equal the output of `inventory-command`. Checkout with `fetch-depth: 0` first; with no base it passes with a note. Exit 0 clean, 1 findings, 2 could not run. This repository runs it on its own pull requests with `.github/surface-inventory.txt` (every action input and output, from `.github/scripts/surface-inventory.sh`) |
 | `check-shipped-urls/` | Composite action: collects every `https://kubemoot.org` URL in a repository's tracked files (and extra paths) into a file; fails on an empty result, a missing extra path, or a git or grep failure. The docs Publish Release dry run checks the collected URLs offline against the site it is about to publish |
 | `check-workflow-policy/` | Composite action (input `dirs`, default `.github`) with its script `check-workflow-policy.sh` and test `tests/test-check-workflow-policy.sh`: fails when a workflow does not set top-level `permissions`, a `uses:` is not pinned to a full commit sha, or a workflow runs on `pull_request_target` (the OpenSSF Scorecard Token-Permissions, Pinned-Dependencies and Dangerous-Workflow rules). Repositories call the action pinned by commit sha and never copy the script; this repository runs the script in `make verify` |
 | `tests/test-release-lib.sh` | Tests for `release-lib.sh` |
@@ -122,6 +123,26 @@ All of them resolve every image before changing the file and fail on an image th
 cannot resolve; `rl_stamp_image`, `rl_image_placeholders`, `rl_image_tag`,
 `rl_latest_remote_final`, `rl_latest_remote_candidate`, `rl_rc_image_pins`, and
 `rl_latest_version` are the pieces they use.
+
+## Guard against silent removal
+
+Call `no-silent-removal/` from the pull request workflow of a repository, after a checkout with
+`fetch-depth: 0` (the base commit and the merge base must be present):
+
+```yaml
+      - uses: actions/checkout@<sha> # vX.Y.Z
+        with:
+          fetch-depth: 0
+      - uses: kubemoot/release-actions/no-silent-removal@<sha> # vX.Y.Z
+        with:
+          inventory: architecture/surface/inventory.txt   # optional, relative to the repository root
+          inventory-command: bash architecture/fitness/lib/surface-inventory.sh   # optional
+```
+
+A finding names the removed test or surface item and what would allow it. To remove one on
+purpose, say so in a commit: a `type!:` subject, a `BREAKING CHANGE` line or a `Removes:` line
+(a test is also allowed by a commit message that names it; a surface item is not). To change the
+surface, regenerate the inventory file with the command and commit it in the same pull request.
 
 ## Build an image
 
